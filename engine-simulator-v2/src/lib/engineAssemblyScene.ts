@@ -257,7 +257,7 @@ export function createEngineAssembly(config: SimConfig, appearance: AssemblyAppe
         piston.position.y = state.pistonY;
         rod.position.set(state.pinX / 2, (state.pinY + state.pistonY) / 2, c.z);
         rod.rotation.z = Math.atan2(state.pinX, state.pistonY - state.pinY);
-        crankThrow.rotation.z = -(plan.radial ? a - c.angle - (plan.rows === 2 && c.index >= 7 ? Math.PI : 0) : a - c.firing);
+        crankThrow.rotation.z = -(plan.radial ? a - c.angle - (plan.rows === 2 && c.index >= plan.count / 2 ? Math.PI : 0) : a - c.firing);
         flame.position.y = state.pistonY + plan.pistonHeight / 2 + b * .08;
         combustion.visible = state.cycleAngle < .65;
       });

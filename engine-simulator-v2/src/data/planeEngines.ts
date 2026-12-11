@@ -1,4 +1,5 @@
 import type {EnginePreset,SimConfig} from '../EngineSimulatorV2';
+import {aircraftAcousticConfig,cylinderCount,pistonInstallations} from './aircraftInstallations';
 export const planeAudioReferences=[
  {title:'Gipsy Major · Tiger Moth recording',url:'https://pole.se/product/tiger-moth-dh-82-a-1943/',note:'Pole Position Production: engine, exhaust and distant microphones. A related inline reference, not the exact Cirrus/Gipsy III installation.'},
  {title:'Merlin XX · museum engine run',url:'https://www.wingsmuseum.co.uk/video-halifax-ii-jd150-rolls-royce-merlin-xx-engine-run-august-2021/',note:'Wings Aviation Museum: Halifax saxophone exhausts. A V12 comparison; the Kestrel, D-12 and 12Y remain different engines.'},
@@ -39,8 +40,18 @@ const entries:Entry[]=[
  {name:'Vautrin Thunder Nine',reference:'Gnome Monosoupape 9N',category:'Rotary',era:'WWI surplus / 1920s',layout:'rotary9',visualModel:{cooling:'air',orientation:'upright'},litres:15.1,hp:160,rpm:1300,source:'https://www.nationalmuseum.af.mil/Visit/Museum-Exhibits/Fact-Sheets/Display/Article/197466/gnome-n-9/',config:{compressionRatio:5,propellerDiameterM:2.7,valvesPerCylinder:1},note:'Representative 160 hp rotary. Single exhaust valve per cylinder with intake ports; port flow and selective ignition control remain simplified.'},
  {name:'Kingswell Trident Twelve',reference:'Napier Lion',category:'W',era:'1920s–1930s',layout:'w12',visualModel:{cooling:'water',orientation:'upright'},litres:24,hp:450,rpm:2000,source:museum+'nasm_A19610134000',config:{bore:140,stroke:130,valvetrainLayout:'dohc',valvesPerCylinder:4,compressionRatio:5.5,propellerDiameterM:3},note:'Museum rating 450 hp at 2000 RPM. Three banks of four; exact firing order and bank exhaust dimensions remain illustrative.'},
 ];
-export const planePresets:EnginePreset[]=entries.map(e=>{
- const counts:Record<string,number>={flat2:2,flat4:4,i4:4,i6:6,v8:8,v12:12,radial5:5,radial7:7,radial9:9,radial14:14,rotary9:9,w12:12};
+const rivalEras:Record<string,string>={camel:'1917',dr1:'1917',spad13:'1918',se5a:'1917',nieuport17:'1916',albatros:'1917',bulldog:'1930',p26:'1933',spitfire:'1938',p47:'1944',p51:'1944'};
+const rivetEntries:Entry[]=Object.entries(pistonInstallations).map(([id,e])=>{
+ const layout=e.layout;
+ const category=layout==='rotary9'?'Rotary':layout.startsWith('radial')?'Radial':layout.startsWith('v')?'V':'Inline';
+ const litres=Math.PI/4*e.bore**2*e.stroke*cylinderCount[layout]/1e6;
+ return {name:e.name,reference:e.name,category,era:rivalEras[id],layout,litres,hp:e.hp,rpm:e.rpm,source:e.source,
+   config:{...aircraftAcousticConfig(e),planeRatedRpm:e.rpm},
+   visualModel:{cooling:category==='Radial'||category==='Rotary'?'air':'water',orientation:'upright'},
+   note:'Rivet installation. Published power is the rating anchor. Sound represents firing order, exhaust layout and propeller blade passage. Pipe dimensions, cam events and acoustic mix are estimates.'};
+});
+export const planePresets:EnginePreset[]=[...entries,...rivetEntries].map(e=>{
+ const counts:Record<string,number>={flat2:2,flat4:4,i4:4,i6:6,v8:8,v12:12,radial5:5,radial7:7,radial9:9,radial14:14,radial18:18,rotary9:9,w12:12};
  const count=counts[e.layout]??4;
  const square=Math.cbrt(e.litres*1e6*4/(Math.PI*count));
  return {name:e.name,referenceName:e.reference,category:e.category,era:e.era,source:e.source,referenceHp:e.hp,referenceRpm:e.rpm,ratingAltitudeM:e.altitude??0,nominalLitres:e.litres,group:'plane',setupKind:'illustrative',evidence:e.note+' Unknown cylinder geometry uses a square-cylinder approximation to nominal displacement; unknown cam and exhaust data are estimated.',config:{applicationType:'plane',audioModel:'acoustic',engineLayout:e.layout,bore:square,stroke:square,planeRatedRpm:e.rpm,redline:e.rpm,idleRpm:Math.max(400,e.rpm*.28),altitude:e.altitude??0,ambientTemp:20,humidity:.45,induction:'na',compressionRatio:5.5,valvesPerCylinder:2,valvetrainLayout:'ohv',vvtMode:'none',liftSystem:'none',injectionType:'carb',carbSecondary:'synchronous',fuelType:'premium',camAggression:.2,camOverlapDeg:0,camDrive:'gear',exhaustType:'performance',headerType:'equal',exhaustFlow:.5,frictionClass:'normal',intakeType:'plenum',runnerLength:'medium',airCleaner:'open_filter',catalyst:'none',exhaustCrossover:'none',planeExhaust:'collector',exhaustRunnerM:.25,collectorLengthM:.3,tailpipeLengthM:.5,propellerEnabled:true,propellerBlades:2,propellerRatio:1,propellerDiameterM:2,propellerLoudness:.6,rotaryBlip:false,soundTexture:.5,micPosition:'rear_exhaust',roomSize:.05,cinemaMode:false,flywheelInertiaKgM2:.5,dynoRollerInertia:2,dynoBrakeLoad:10,intercoolerType:'none',superchargerLoudness:.7,...e.config,visualModel:{style:'period',orientation:'upright',...e.visualModel}}};

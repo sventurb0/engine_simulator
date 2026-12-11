@@ -21,7 +21,7 @@ export function planAssembly(config: SimConfig) {
   const layout = config.engineLayout;
   const count = engineLayouts[layout].cylinders;
   const radial = layout.startsWith('radial') || layout === 'rotary9';
-  const rows = layout === 'radial14' ? 2 : 1;
+  const rows = layout === 'radial14' || layout === 'radial18' ? 2 : 1;
   const rotating = layout === 'rotary9';
   const flat = layout.startsWith('flat');
   const bankCount = radial ? count : layout === 'w12' ? 3 : flat || layout.startsWith('v') ? 2 : 1;
@@ -33,13 +33,13 @@ export function planAssembly(config: SimConfig) {
   const deck = radius + rod + pistonHeight * .5 + bore * .08;
   const pitch = bore * 1.2;
   const length = radial ? pitch * (rows + .3) : pitch * perBank + bore * .22;
-  let order = layout === 'radial14' ? [0, 11, 2, 13, 4, 8, 6, 10, 1, 12, 3, 7, 5, 9] : orders[layout] ?? Array.from({ length: count }, (_, i) => (i * 2) % count);
+  let order = layout === 'radial14' ? [0, 11, 2, 13, 4, 8, 6, 10, 1, 12, 3, 7, 5, 9] : layout === 'radial18' ? Array.from({length:18},(_,slot)=>slot%2 ? 9+(slot+4)%9 : slot%9) : orders[layout] ?? Array.from({ length: count }, (_, i) => (i * 2) % count);
   if (layout === 'v8' && config.v8Crank === 'flatplane') order = [0, 3, 4, 7, 6, 5, 2, 1];
   const cycle = config.engineCycle === 'two' ? TAU : TAU * 2;
   const cylinders: Cylinder[] = Array.from({ length: count }, (_, index) => {
     const bank = radial ? index : index % bankCount;
     const row = radial ? Math.floor(index / (count / rows)) : Math.floor(index / bankCount);
-    const angle = radial ? index % (count / rows) * TAU / (count / rows) + (row ? Math.PI / 7 : 0)
+    const angle = radial ? index % (count / rows) * TAU / (count / rows) + (row ? Math.PI / (count / rows) : 0)
       : flat ? (bank === 0 ? -Math.PI / 2 : Math.PI / 2)
       : layout === 'w12' ? (1 - bank) * Math.PI / 3
       : bankCount === 2 ? (bank === 0 ? -1 : 1) * (layout === 'v8' || layout === 'v12' ? -1 : 1) * (layout === 'v6' || layout === 'v12' ? Math.PI / 6 : Math.PI / 4) : 0;

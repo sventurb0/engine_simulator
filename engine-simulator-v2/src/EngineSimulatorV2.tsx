@@ -1,3 +1,4 @@
+import { JumoBench } from './components/JumoBench';
 import { engineCalibrations, calibrationById, calibrationForPreset, calibrationFits, calibrationSignature, chargeCorrection } from "./data/engineCalibrations";
 import { compressorMaps, mapEfficiency, correctedFlow, type CompressorMapKey } from "./data/compressorMaps";
 import { WATTS_PER_HP, NM_PER_LBFT, PA_PER_PSI, KG_S_TO_LB_MIN, powerHpFromTorque, torqueFromPowerHp, bmepPsiFromTorque, fuelProperties, mixtureEfficiency, ignitionEfficiency, injectorCcFromFuel, angularAccelerationRpmS, throttleAfterStep } from "./lib/powertrainMath";
@@ -20,7 +21,7 @@ import { Play, Pause, Gauge, Activity, Volume2, RotateCcw } from "lucide-react";
 const EngineWorkspace = React.lazy(() => import('./components/EngineWorkspace'));
 
 type InductionType = "na" | "turbo" | "supercharger";
-type EngineLayout = "single" | "i2" | "flat2" | "radial5" | "radial7" | "radial9" | "radial14" | "rotary9" | "w12" | "i3" | "i4" | "i5" | "i6" | "v4" | "v6" | "flat4" | "flat6" | "v8" | "v10" | "v12";
+type EngineLayout = "single" | "i2" | "flat2" | "radial5" | "radial7" | "radial9" | "radial14" | "radial18" | "rotary9" | "w12" | "i3" | "i4" | "i5" | "i6" | "v4" | "v6" | "flat4" | "flat6" | "v8" | "v10" | "v12";
 type TurboFamily = "small" | "medium" | "large";
 type BlowerType = "roots" | "twinscrew" | "centrifugal";
 type ChargeReleaseMode = "none" | "recirc" | "dump";
@@ -734,7 +735,7 @@ const diagnosticMetricMeta: Record<DiagnosticMetricKey, { label: string; color: 
 };
 
 const storageKey = "engine-sim-user-presets";
-const engineLayoutValues = ["single","i2","flat2","radial5","radial7","radial9","radial14","rotary9","w12","i3", "i4", "i5", "i6", "v4", "v6", "flat4", "flat6", "v8", "v10", "v12"] as const;
+const engineLayoutValues = ["single","i2","flat2","radial5","radial7","radial9","radial14","radial18","rotary9","w12","i3", "i4", "i5", "i6", "v4", "v6", "flat4", "flat6", "v8", "v10", "v12"] as const;
 const inductionValues = ["na", "turbo", "supercharger"] as const;
 const valvetrainValues = ["ohv", "sohc", "dohc"] as const;
 const v8CrankValues = ["crossplane", "flatplane"] as const;
@@ -1702,9 +1703,10 @@ export default function EngineSimulatorV2() {
               </div>}
 
               {tab==='planes' && <div className="grid gap-4">
-                <div><h3 className="font-semibold text-sky-300">Planes · interwar engine collection</h3><p className="mt-2 text-xs text-slate-400">20 fictional game engines based on real produced designs. Includes older surplus engines. Audio and curves are procedural estimates; propellers are illustrative installations, not aircraft flight models.</p></div>
+                <div><h3 className="font-semibold text-sky-300">Aircraft engine collection</h3><p className="mt-2 text-xs text-slate-400">Interwar engines and the complete Rivet set, from First World War rotaries to the early Jumo turbojet. Audio and curves are procedural estimates.</p></div>
                 <details className="rounded-xl border border-sky-900 bg-sky-950/30 p-3"><summary className="cursor-pointer text-sm font-medium text-sky-300">Real engine sound references</summary><p className="my-2 text-xs text-slate-400">Compare exhaust bark, idle unevenness and mechanical noise across real installations. These references guide the synthesis; they are not exact sound matches for every engine.</p><div className="grid gap-3">{planeAudioReferences.map(r=><div key={r.url}><a className="text-sm text-sky-300 underline" href={r.url} target="_blank" rel="noreferrer">{r.title}</a><p className="mt-1 text-xs text-slate-400">{r.note}</p></div>)}</div></details>
                 <input aria-label="Find a plane engine" placeholder="Search engine, historical reference or layout…" className={UI.select} value={planeSearch} onChange={e=>setPlaneSearch(e.target.value)}/>
+                {'junkers jumo 004b turbojet me 262 turbine'.includes(planeSearch.trim().toLowerCase())&&<JumoBench onStart={()=>setAudioEnabled(false)}/>}
                 {['Inline','Flat','Radial','V','Rotary','W'].map(category=>{const entries=planePresets.filter(p=>p.category===category&&`${p.name} ${p.referenceName} ${p.category}`.toLowerCase().includes(planeSearch.toLowerCase()));return entries.length?<details open key={category} className="rounded-xl border border-slate-700 p-3"><summary className="cursor-pointer font-medium">{category} · {entries.length}</summary><div className="mt-2 grid gap-2">{entries.map(p=><button key={p.name} aria-pressed={config.gameMeta?.name===p.name} onClick={()=>applyPreset(p)} className={`rounded-lg border p-3 text-left ${config.gameMeta?.name===p.name?'border-sky-400 bg-sky-950':'border-slate-700 bg-slate-900'}`}><span className="block text-sm font-semibold">{p.name}</span><span className="block text-xs text-slate-400">{p.referenceName} · {p.era}<br/>{engineLayouts[p.config.engineLayout!].label} · {p.nominalLitres?.toFixed(1)} L · {p.referenceHp} hp reference</span></button>)}</div></details>:null;})}
                 {selectedPreset?.group==='plane' && <div className="rounded-xl border border-sky-800 p-3 text-xs text-slate-300"><strong>{selectedPreset.referenceName}</strong><p className="my-2">{selectedPreset.evidence}</p><p>Reference: {selectedPreset.referenceHp} hp at {selectedPreset.referenceRpm} RPM; rating altitude {selectedPreset.ratingAltitudeM??0} m. The curve is normalised at this point; other RPMs remain inferred. Full throttle on a bench does not validate propeller thrust or flight performance.</p><a className="block mt-2 text-sky-300 underline" href={selectedPreset.source} target="_blank" rel="noreferrer">Historical reference</a></div>}
                 {savedPresets.some(p=>p.config.applicationType==='plane')&&<details open><summary>Saved plane setups</summary>{savedPresets.filter(p=>p.config.applicationType==='plane').map(p=><Button key={p.name} className={UI.buttonOutline} onClick={()=>applyPreset(p)}>{p.name}</Button>)}</details>}
