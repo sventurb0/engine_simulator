@@ -6,8 +6,8 @@ const root=new URL('../',import.meta.url).pathname,out=root+'node_modules/.cache
 fs.mkdirSync(root+'node_modules/.cache',{recursive:true});
 await build({stdin:{contents:fs.readFileSync(root+'src/EngineSimulatorV2.tsx','utf8')+'\nexport {planePresets,configForPreset,solveDynoPoint,buildDynoSweep,sanitizeConfig,resolveIdleRpm,stepRuntime,presets};',resolveDir:root+'src',loader:'tsx'},tsconfig:root+'tsconfig.app.json',bundle:true,platform:'node',format:'esm',outfile:out});
 const m=await import(out);
-assert.equal(m.planePresets.length,20);assert.equal(m.presets.filter(p=>p.group==='factory').length,240);
-assert.equal(new Set(m.planePresets.map(p=>p.name)).size,20);
+assert.equal(m.planePresets.length,31);assert.equal(m.presets.filter(p=>p.group==='factory').length,240);
+assert.equal(new Set(m.planePresets.map(p=>p.name)).size,31);
 assert.deepEqual([...new Set(m.planePresets.map(p=>p.category))].sort(),['Flat','Inline','Radial','Rotary','V','W']);
 const rms=a=>Math.sqrt(a.reduce((sum,x)=>{assert.ok(Number.isFinite(x));assert.ok(Math.abs(x)<4);return sum+x*x;},0)/a.length);
 function render(c,control={},seconds=1,sr=48000){
@@ -42,7 +42,7 @@ assert.notDeepEqual(render({...plane,planeExhaust:'stubs'}).data[0],render({...p
 const w=m.configForPreset(m.planePresets.find(p=>p.category==='W'));assert.equal(acousticProfileFor(w).bankCount,3);assert.ok(acousticProfileFor(w).banks.includes(2));
 const silent=new EngineAcousticModel();silent.render(Array.from({length:4},()=>new Float32Array(128)));
 const {OfflineAudioContext,AudioWorkletNode}=await import('node-web-audio-api');
-for(const sr of [32000,48000,96000])for(const layout of ['flat2','radial5','radial7','radial9','radial14','rotary9','w12','i4','i6','v12','flat4','v4','v8']){
+for(const sr of [32000,48000,96000])for(const layout of ['flat2','radial5','radial7','radial9','radial14','radial18','rotary9','w12','i4','i6','v12','flat4','v4','v8']){
  const c={...m.configForPreset(m.planePresets.find(p=>p.config.engineLayout===(layout==='v4'?'v8':layout))),engineLayout:layout};
  const ctx=new OfflineAudioContext(2,sr/2,sr);await ctx.audioWorklet.addModule(new URL('../src/lib/engineAcousticProcessor.js',import.meta.url).pathname);
  const node=new AudioWorkletNode(ctx,'apex-engine-acoustics',{numberOfInputs:0,numberOfOutputs:4,outputChannelCount:[2,1,1,1]});
@@ -51,5 +51,5 @@ for(const sr of [32000,48000,96000])for(const layout of ['flat2','radial5','radi
  node.port.postMessage({components:acousticProfileFor(c),active:true,rpm:c.planeRatedRpm,throttle:.8,load:.9});await new Promise(r=>setTimeout(r,15));
  const result=await ctx.startRendering();assert.ok(rms(result.getChannelData(0))>.001);assert.equal(errors.length,0);node.disconnect();node.port.close();
 }
-console.log('PASS: 20 planes; 39 native four-output worklet renders; 240 cars retained. No recorded-sound or flight-dynamics accuracy is claimed.');
+console.log('PASS: 31 piston-aircraft presets; 42 native four-output worklet renders; 240 cars retained. No recorded-sound or flight-dynamics accuracy is claimed.');
 fs.unlinkSync(out);

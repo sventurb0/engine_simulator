@@ -12,6 +12,7 @@ export const engineLayouts: Record<string, { label: string; cylinders: number; f
   radial5: {label:"Radial 5",cylinders:5,firingFactor:2.5,pulseSpread:.08,pulseDepth:1.1},
   radial7: {label:"Radial 7",cylinders:7,firingFactor:3.5,pulseSpread:.06,pulseDepth:1.1},
   radial9: {label:"Radial 9",cylinders:9,firingFactor:4.5,pulseSpread:.04,pulseDepth:1.15},
+  radial18: {label:"Two-row radial 18",cylinders:18,firingFactor:9,pulseSpread:.04,pulseDepth:1.15},
   radial14: {label:"Two-row radial 14",cylinders:14,firingFactor:7,pulseSpread:.04,pulseDepth:1.15},
   rotary9: {label:"Rotating-cylinder rotary 9",cylinders:9,firingFactor:4.5,pulseSpread:.04,pulseDepth:1.1},
   w12: {label:"Three-bank W12",cylinders:12,firingFactor:6,pulseSpread:.04,pulseDepth:1.15},

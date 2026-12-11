@@ -2,7 +2,7 @@
 // Inferred dimensions and sound coefficients are acoustic assumptions, not measured specifications.
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 const finite=(value,fallback,a,b)=>Number.isFinite(value)?clamp(value,a,b):fallback;
-const layouts={single:1,i2:2,flat2:2,radial5:5,radial7:7,radial9:9,radial14:14,rotary9:9,w12:12,i3:3,i4:4,i5:5,i6:6,v4:4,v6:6,flat4:4,flat6:6,v8:8,v10:10,v12:12};
+const layouts={single:1,i2:2,flat2:2,radial5:5,radial7:7,radial9:9,radial14:14,radial18:18,rotary9:9,w12:12,i3:3,i4:4,i5:5,i6:6,v4:4,v6:6,flat4:4,flat6:6,v8:8,v10:10,v12:12};
 // Signed events: inlet opening before TDC, inlet closing after BDC,
 // exhaust opening before BDC, exhaust closing after TDC. Lift curve is an
 // assumed sin² ramp; manuals do not supply checking lift or full cam lobes.
@@ -25,7 +25,8 @@ export function acousticProfileFor(config={}) {
   const plane=config.applicationType==='plane',rotary=config.engineLayout==='rotary9',radial=config.engineLayout.startsWith('radial');
   const perCylinder=Math.PI/4*(finite(config.bore,86,marine?25:40,marine?300:plane?250:180)/1000)**2*(finite(config.stroke,86,marine?25:30,marine?300:plane?250:180)/1000)*1000;
   const disp=perCylinder*cylinders,cam=finite(config.camAggression,.4,0,1),valves=finite(config.valvesPerCylinder,4,large?0:2,5);
-  const turbo=config.induction==='turbo',ohv=config.valvetrainLayout==='ohv',banked=/^(v|flat|w)/.test(config.engineLayout)||config.engineLayout==='radial14';
+  const doubleRow=config.engineLayout==='radial14'||config.engineLayout==='radial18';
+  const turbo=config.induction==='turbo',ohv=config.valvetrainLayout==='ohv',banked=/^(v|flat|w)/.test(config.engineLayout)||doubleRow;
   const crossplane=config.engineLayout==='v8'&&config.v8Crank!=='flatplane';
   const banks=config.engineLayout==='w12'?Array.from({length:cylinders},(_,i)=>i%3):!banked?Array(cylinders).fill(0):crossplane?[0,1,0,1,1,0,1,0]:Array.from({length:cylinders},(_,i)=>i%2);
   const header=config.headerType??'cast';
@@ -39,7 +40,7 @@ export function acousticProfileFor(config={}) {
   const overlap=finite(config.camOverlapDeg,Math.max(0,(cam-.2)*70),0,100);
   const airCleaner=config.airCleaner==='auto'||!config.airCleaner?(config.intakeType==='itb'?'trumpets':'airbox'):config.airCleaner;
   const intakePipe=finite(config.intakePipeM,.65,.1,2),intakeBore=finite(config.intakeBoreMm,65,30,120),plenum=finite(config.intakePlenumL,disp*.8,.3,large?40:8);
-  const firingPositions=radial||rotary?Array.from({length:cylinders},(_,i)=>config.engineLayout==='radial14'?(i*9)%14:(i*2)%cylinders):null;
+  const firingPositions=radial||rotary?Array.from({length:cylinders},(_,i)=>config.engineLayout==='radial14'?(i*9)%14:config.engineLayout==='radial18'?(i%2?(i+4)%9:i%9)*2+i%2:(i*2)%cylinders):null;
   // Aircraft combustion detail extends to rotating cylinders, V banks and the
   // flat four. The flat twin and W source retain their previous character.
   // These are architecture/geometry rules, never preset names or a recorded voice.
@@ -135,7 +136,7 @@ export class EngineAcousticModel {
     const restriction=p.exhaust==='restrictive'?.65:p.exhaust==='race'?1.3:p.exhaust==='performance'?1.08:1;
     const catalyst=p.catalyst==='none'?1.15:p.catalyst==='high_flow'?1.06:.95;
     const highBank=p.plane&&p.layout==='v12';
-    const doubleRow=p.plane&&p.layout==='radial14';
+    const doubleRow=p.plane&&(p.layout==='radial14'||p.layout==='radial18');
     const exhaustBandwidth=2*Math.PI*p.cutoff*restriction*catalyst/sr;
     const hp=Math.exp(-2*Math.PI*32/sr);
     const slowDecay=Math.exp(-1/(sr*p.pulseMs*.001)),fastDecay=Math.exp(-1/(sr*.00035));
@@ -152,7 +153,7 @@ export class EngineAcousticModel {
     const injectionGain=p.injection==='direct'?.0035:p.injection==='dual'?.0025:p.injection==='port'?.0009:p.injection==='tbi'?.0013:0;
     const tickDecay=Math.exp(-1/(sr*.0012)),pumpDecay=Math.exp(-1/(sr*.0018));
     const flowLp=1-Math.exp(-2*Math.PI*(p.aircraftSource?900/Math.sqrt(p.perCylinderL):2400)/sr);
-    const unevenBanks=p.plane&&(p.layout==='v12'||p.layout==='radial14');
+    const unevenBanks=p.plane&&(p.layout==='v12'||doubleRow);
     const workingRadial=p.plane&&p.layout==='radial9';
     const bigProp=unevenBanks||workingRadial||(p.plane&&p.layout==='w12');
     const courier=p.plane&&p.layout==='i6';
@@ -219,7 +220,7 @@ export class EngineAcousticModel {
           const bank=p.banks[cylinder];
           const strength=unevenBanks?.85:workingRadial?.62:courier?.42:.30;
           this.bankCharge[bank]=.88*this.bankCharge[bank]+.12*this.noise();
-          const bankRoar=p.layout==='v12'||p.layout==='w12'||p.layout==='radial14';
+          const bankRoar=p.layout==='v12'||p.layout==='w12'||doubleRow;
           const lowSpeedWeight=clamp(1-this.rpm/halfwayRpm,0,1);
           const bankDepth=bankRoar?1.8+2.2*lowSpeedWeight:1;
           variation*=1+p.texture*strength*(bankDepth*this.bankCharge[bank]+.42*this.noise());
@@ -315,9 +316,9 @@ export class EngineAcousticModel {
         const y=hp*(this.hpY[b]+raw-this.hpX[b]);this.hpX[b]=raw;this.hpY[b]=y;
       }
       let outputL=this.hpY[0]+(this.hpY[2]??0)*.707,outputR=this.hpY[1]+(this.hpY[2]??0)*.707;
-      if(p.plane&&p.layout==='radial14'){
+      if(doubleRow){
         // Rear row radiates through the front row and collector. Emphasise
-        // the individual seven-cylinder rows while retaining the shaft speed.
+        // the individual cylinder rows while retaining the shaft speed.
         this.bankBody[1]+=(outputR-this.bankBody[1])*bodyLp;
         outputR=.16*outputR+.28*this.bankBody[1];
         this.bankBody[0]+=(outputL-this.bankBody[0])*bodyLp;
