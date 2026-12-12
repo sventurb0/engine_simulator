@@ -43,6 +43,10 @@ npm run test:kinematics
 npm run test:heads
 npm run test:induction
 npm run test:plumbing
+npm run test:headers
+npm run test:intakes
+npm run test:exhaust
+npm run test:charge
 npm run test:accessories
 npm run test:profiles
 npm run test:inspection

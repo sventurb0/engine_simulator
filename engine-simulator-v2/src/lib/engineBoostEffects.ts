@@ -20,7 +20,7 @@ export function turboDisplayRate(previousHz: number, state: VisualState, dt: num
 }
 
 export type FlowKind = 'fresh' | 'compressor' | 'hot' | 'cooler' | 'cooled' | 'exhaust' | 'gate' | 'release' | 'bypass';
-type Path = { kind: FlowKind; points: [number, number, number][] };
+type Path = { swept?: boolean; kind: FlowKind; points: [number, number, number][] };
 type Actuator = 'gate' | 'release' | 'vane' | 'bypass';
 
 export class BoostMotion {
@@ -67,8 +67,11 @@ const fresh = new THREE.Color('#48c7ff'),
 // keep small chevrons legible without adding moving arrow meshes or lights.
 function arrows(parent: THREE.Object3D, paths: Path[], bore: number) {
   let count = 0;
-  const routes = paths.map(({ points, kind }) => {
-    const curve = new THREE.CatmullRomCurve3(points.map((p) => new THREE.Vector3(...p)));
+  const routes = paths.map(({ points, kind, swept }) => {
+    const v = points.map((p) => new THREE.Vector3(...p));
+    const line = new THREE.CurvePath<THREE.Vector3>();
+    if (swept) for (let i = 1; i < v.length; i++) line.add(new THREE.LineCurve3(v[i - 1], v[i]));
+    const curve = swept ? line : new THREE.CatmullRomCurve3(v);
     const length = curve.getLength() / bore;
     const n = Math.max(1, Math.round(length / 1.08));
     count += n;

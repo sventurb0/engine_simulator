@@ -1,3 +1,5 @@
+import { buildCharge, ductMesh, filletDuct } from './engineCharge';
+import { buildDownpipe } from './engineExhaust';
 import type { FlowKind } from './engineBoostEffects';
 import { rotorMesh, rotorSpec } from './blowerGeometry';
 import { inductionPorts } from './enginePlumbing';
@@ -77,20 +79,49 @@ export function inductionLayout(config: SimConfig, plan: AssemblyPlan) {
   const banked = !plan.radial && plan.bankCount > 1;
   const maxAngle = banked ? Math.max(...plan.cylinders.map((c) => Math.abs(c.angle))) : 0;
   const externalX = plan.radial ? plan.deck + 1.85 * b : banked ? Math.sin(maxAngle) * plan.deck + b * 1.65 : b * 2.85;
-  const radius = b * (config.turboFamily === 'small' ? 0.43 : config.turboFamily === 'large' ? 0.66 : 0.54);
-  const units = Array.from({ length: count }, (_, i) => ({
-    // Parallel inline units need lateral clearance between the upstream
-    // downpipe and the downstream fresh-air intake, even on a short block.
-    centre: [
-      banked && count === 2 ? (i ? -externalX : externalX) : externalX + (i && count === 2 ? b * 1.25 : 0),
-      plan.deck * 0.47,
-      count === 2 && !banked ? (i ? 1 : -1) * b * 0.88 : 0,
-    ] as XYZ,
-    radius: radius * (config.turboArchitecture === 'sequential' ? (i ? 1.1 : 0.86) : 1),
-    role:
-      count === 1 ? 'single' : config.turboArchitecture === 'sequential' ? (i ? 'secondary' : 'primary') : `parallel-bank-${i + 1}`,
-  }));
   const { intakePorts, exhaustPorts, exhaustScrollPorts } = inductionPorts(config, plan);
+  const radius = b * (config.turboFamily === 'small' ? 0.54 : config.turboFamily === 'large' ? 0.69 : 0.61);
+  // Locate the turbine by its vertical inlet flange. The shaft and the cold
+  // housing then follow on the same axis. A second inline turbo sits outboard
+  // so that the first downpipe passes behind its intake bell.
+  const units = Array.from({ length: count }, (_, i) => {
+    const portIndex = i ? exhaustPorts.length - 1 : 0;
+    const flange = exhaustPorts[portIndex];
+    const side = flange[0] < 0 ? -1 : 1;
+    const size = radius * (config.turboArchitecture === 'sequential' ? (i ? 1.06 : 0.91) : 1);
+    const hotSize = size * (config.turbineAR === 'small' ? 0.79 : config.turbineAR === 'large' ? 0.98 : 0.88);
+    const stagger = !banked && count === 2;
+    const inlet: XYZ = plan.radial
+      ? [externalX + i * 1.36 * b, plan.deck * 0.47, (i ? 1 : -1) * b * 0.95]
+      : [
+          flange[0] + (stagger && i ? b * 1.18 : 0),
+          flange[1] - (stagger && i ? 0.32 * b : 0),
+          flange[2] + (stagger && exhaustPorts.length === 1 ? (i ? 1 : -1) * b * 1.06 : 0),
+        ];
+    // Boxer exhausts leave below the heads. Bring the turbine up behind
+    // the bank on a rising feed, clear of the cylinder and flywheel.
+    if (plan.flat) inlet.splice(0, 3, side * (plan.deck + 0.43 * b), 0.78 * b, plan.length / 2 + 1.33 * b);
+    const centre: XYZ = [
+      inlet[0] + side * 0.94 * hotSize,
+      inlet[1] + (plan.flat ? 1 : -1) * Math.max(0.78 * b, hotSize * 1.32),
+      inlet[2] - 0.63 * b,
+    ];
+    return {
+      centre,
+      inlet,
+      portIndex,
+      radius: size,
+      hotSize,
+      role:
+        count === 1
+          ? 'single'
+          : config.turboArchitecture === 'sequential'
+            ? i
+              ? 'secondary'
+              : 'primary'
+            : 'parallel-bank-' + (i + 1),
+    };
+  });
   return { isTurbo, count, banked, units, intakePorts, exhaustPorts, exhaustScrollPorts, radius, externalX };
 }
 
@@ -155,6 +186,14 @@ export function buildInductionScene(config: SimConfig, plan: AssemblyPlan, conte
     (group.userData.flowPaths ??= []).push({ kind, points });
   }
   function route(group: THREE.Group, name: string, points: XYZ[], radius: number, material = m.aluminium, flow?: FlowKind) {
+    if (flow === 'exhaust' && name !== 'Turbine outlet to exhaust tailpipe' && points.length > 2 && !plan.radial) {
+      const path = filletDuct(points, radius);
+      const item = mesh(group, ductMesh(path, radius, 12), material);
+      item.name = name;
+      (group.userData.flowPaths ??= []).push({ kind: flow, points: path, swept: true });
+      (group.userData.connections ??= []).push({ name, start: path[0], end: path[path.length - 1], path, radius });
+      return item;
+    }
     if (flow) trace(group, flow, points);
     // Short auxiliary branches need fewer longitudinal sections than the main pipes.
     const item =
@@ -217,20 +256,13 @@ export function buildInductionScene(config: SimConfig, plan: AssemblyPlan, conte
       box(induction, r * 3, r * 2.7, b * 0.38, m.aluminium, ...end, true);
       cyl(induction, r * 0.8, b * 0.18, m.aluminium, ...add(end, 0, 0, b * 0.25 * direction), 'z');
     } else {
-      cyl(induction, r * 1.22, b * 0.38, m.aluminium, ...end, 'z');
+      cyl(induction, r * 1.28, b * 0.38, m.dark, ...end, 'z');
       for (let i = 0; i < 24; i++) {
         const a = (Math.PI * i) / 12;
-        const rib = box(
-          induction,
-          r * 0.12,
-          r * 0.06,
-          b * 0.37,
-          m.aluminium,
-          ...add(end, r * 1.23 * Math.cos(a), r * 1.23 * Math.sin(a)),
-        );
+        const rib = box(induction, r * 0.12, r * 0.09, b * 0.37, m.iron, ...add(end, r * 1.29 * Math.cos(a), r * 1.29 * Math.sin(a)));
         rib.rotation.z = a;
       }
-      for (const side of [-1, 1]) cyl(induction, r * 1.33, b * 0.035, m.aluminium, ...add(end, 0, 0, side * b * 0.19), 'z');
+      for (const side of [-1, 1]) cyl(induction, r * 1.35, b * 0.035, m.dark, ...add(end, 0, 0, side * b * 0.19), 'z');
     }
   }
   // Swept blades span a small inducer and a wider radial exducer. The
@@ -269,7 +301,12 @@ export function buildInductionScene(config: SimConfig, plan: AssemblyPlan, conte
   function compressor(group: THREE.Group, centre: XYZ, radius: number, turbine: boolean) {
     const [x, y, z] = centre;
     const volute = mesh(group, sweptVolute(radius, radius * 0.29), m.aluminium, x, y, z);
-    volute.rotation.z = -Math.PI / 2;
+    // Clock each compressor tangentially towards the charge pipe. The
+    // discharge runs below the air filter rather than over the cam cover.
+    const side = turbine && x < 0 ? -1 : 1;
+    const down = turbine && config.intercoolerType !== 'water_air' ? -1 : 1;
+    volute.rotation.z = (-side * Math.PI) / 2;
+    volute.scale.x = side * down;
     const inlet = mesh(
       group,
       new THREE.CylinderGeometry(radius * 0.58, radius * 0.46, radius * 0.47, 32, 1, true),
@@ -287,12 +324,19 @@ export function buildInductionScene(config: SimConfig, plan: AssemblyPlan, conte
     wheel.userData.impeller = true;
     wheel.userData.requiresSolvedShaftSpeed = false;
     blades(wheel, radius, 0, false);
-    const outlet: XYZ = [x + radius * 0.94, y, z];
-    cyl(group, radius * 0.29, b * 0.33, m.aluminium, ...add(outlet, 0, b * 0.16));
-    tubeCoupling(group, add(outlet, 0, b * 0.35), b * 0.15, 'y');
+    const outlet: XYZ = [x + side * radius * 0.94, y, z];
+    const neck = add(outlet, 0, down * b * 0.39);
+    const r = b * (layout.count === 2 ? 0.187 : 0.221);
+    const nozzle = mesh(
+      group,
+      new THREE.CylinderGeometry(r, radius * 0.29, b * 0.39, 14),
+      m.aluminium,
+      ...add(outlet, 0, down * b * 0.195),
+    );
+    if (down < 0) nozzle.rotation.z = Math.PI;
+    tubeCoupling(group, neck, r, 'y');
     const mouth = add(centre, 0, 0, -radius * 0.48);
-    const neck = add(outlet, 0, b * 0.35);
-    trace(group, 'compressor', [mouth, centre, add(centre, radius * 0.6, -radius * 0.35), outlet, neck]);
+    trace(group, 'compressor', [mouth, centre, add(centre, side * radius * 0.6, -down * radius * 0.35), outlet, neck]);
     return { inlet: mouth, outlet: neck, wheel };
   }
   function pulleyDrive(group: THREE.Group, centre: XYZ, ratio: number) {
@@ -350,10 +394,23 @@ export function buildInductionScene(config: SimConfig, plan: AssemblyPlan, conte
   }
 
   function crossover(start: XYZ, end: XYZ, lane = 0): XYZ[] {
-    const y = -b * (1.5 + lane * 0.3);
+    const y = -b * (1.72 + lane * 0.34);
+    if (plan.flat) {
+      const under = Math.min(start[1], end[1], y) - b * 0.33;
+      return [start, [start[0], under, start[2]], [end[0], under, end[2]], end];
+    }
     if (start[1] > deck)
       return [start, [b * (1.5 + lane * 0.3), deck, rear + b * 0.7], [b * (1.5 + lane * 0.3), 0, rear + b * 0.7], end];
-    return [start, [start[0], y, start[2]], [end[0], y, end[2]], end];
+    const z = rear + 0.35 * b + lane * 0.39 * b;
+    return [
+      start,
+      [start[0], start[1] - 0.4 * b, start[2]],
+      [start[0], y, z],
+      [end[0], y, z],
+      [end[0], y, end[2]],
+      [end[0] - Math.sign(end[0]) * 0.42 * b, end[1] - 0.23 * b, end[2]],
+      end,
+    ];
   }
 
   if (layout.isTurbo) {
@@ -366,15 +423,16 @@ export function buildInductionScene(config: SimConfig, plan: AssemblyPlan, conte
       group.userData.turbo = { role: unit.role, radius: unit.radius, architecture: config.turboArchitecture };
       const [x, y, z] = unit.centre,
         size = unit.radius;
+      const side = Math.sign(x);
       const cold = compressor(group, unit.centre, size, true);
       outletPoints.push(cold.outlet);
       if (config.chargeReleaseMode !== 'none') {
-        const seat = add(cold.outlet, b * 0.32, b * 0.15, -b * 0.32);
+        const seat = add(cold.outlet, side * b * 0.19, b * 0.2, -b * 0.34);
         poppet(group, seat, 'release');
         const exit = add(seat, 0, 0.05 * b);
         const branch: XYZ[] = [cold.outlet, add(seat, 0, -b * 0.15), seat, exit];
         if (config.chargeReleaseMode === 'recirc') {
-          branch.push([x + size * 0.56, exit[1], cold.inlet[2] - b * 0.14], add(cold.inlet, 0, 0, -b * 0.14));
+          branch.push([x + side * size * 0.65, exit[1], cold.inlet[2] - b * 0.14], add(cold.inlet, 0, 0, -b * 0.14));
         } else {
           const tip = add(exit, 0, 0, -b * 0.28);
           branch.push(tip);
@@ -395,7 +453,7 @@ export function buildInductionScene(config: SimConfig, plan: AssemblyPlan, conte
         );
       }
       const hotZ = z + b * 0.63,
-        hotSize = size * (config.turbineAR === 'small' ? 0.79 : config.turbineAR === 'large' ? 0.98 : 0.88);
+        hotSize = unit.hotSize;
       const shaft = cold.wheel;
       shaft.userData.mechanism = 'turbo-shaft';
       shaft.userData.turbineOffset = hotZ - z;
@@ -422,7 +480,9 @@ export function buildInductionScene(config: SimConfig, plan: AssemblyPlan, conte
         } else cyl(group, size * 0.14, b * 0.1, m.brass, x, y, z + b * offset, 'z');
       }
       const hot = mesh(group, sweptVolute(hotSize, hotSize * 0.27), m.iron, x, y, hotZ);
-      if (x < 0) hot.scale.x = -1;
+      hot.rotation.z = (side * Math.PI) / 2;
+      const up = plan.flat ? -1 : 1;
+      hot.scale.x = -side * up;
       cyl(group, hotSize * 0.63, hotSize * 0.12, m.iron, x, y, hotZ - hotSize * 0.15, 'z');
       const exit = mesh(
         group,
@@ -434,85 +494,111 @@ export function buildInductionScene(config: SimConfig, plan: AssemblyPlan, conte
       );
       exit.rotation.x = Math.PI / 2;
       ring(group, b * 0.18, b * 0.026, m.steel, x, y, hotZ + b * 0.22, false);
-      const inlet: XYZ = [x + Math.sign(x) * b * 0.28, y + hotSize * 0.94, hotZ];
-      cyl(group, b * 0.15, b * 0.28, m.exhaustMetal, x + Math.sign(x) * b * 0.14, inlet[1], hotZ, 'x');
+      const inlet = unit.inlet;
+      const split = config.turboArchitecture === 'twinscroll';
+      const inletWidth = split ? 0.55 : 0.42;
+      const portHeight = inlet[1] - y;
+      // Rectangular cast throat blends into a tangential entry on the
+      // inboard side of the scroll. Bolt the mating flanges directly.
+      box(group, 0.32 * b, Math.abs(portHeight), inletWidth * b * 0.82, m.iron, inlet[0], y + portHeight / 2, hotZ, true);
+      box(group, 0.46 * b, b * 0.078, b * (inletWidth + 0.13), m.exhaustMetal, ...add(inlet, 0, -up * 0.039 * b));
+      box(group, 0.46 * b, b * 0.018, b * (inletWidth + 0.13), m.dark, ...inlet);
+      for (const dx of [-1, 1])
+        for (const dz of [-1, 1])
+          cyl(
+            group,
+            0.04 * b,
+            0.12 * b,
+            m.steel,
+            ...add(inlet, dx * 0.18 * b, -up * 0.04 * b, dz * (inletWidth * 0.5 + 0.012) * b),
+            'y',
+            6,
+          );
+      group.userData.turbineSocket = inlet;
+      group.userData.compressorSocket = cold.outlet;
+      // Anchor oil lines at the adjacent bank, including the back face of
+      // the horizontal cylinder block, instead of leaving them in space.
+      const bankAngle = Math.abs(plan.cylinders[0].angle);
+      const oilY = Math.min(deck - 0.19 * b, Math.max(plan.barrelBase + 0.13 * b, y + 0.32 * b));
+      const station = THREE.MathUtils.clamp(z + 0.3 * b, -plan.length * 0.39, plan.length * 0.39);
+      const oilPort: XYZ = plan.flat
+        ? [side * (deck - 0.26 * b), 0.56 * b, station]
+        : plan.radial
+          ? [side * 0.58 * b, 0.58 * b, station]
+          : [
+              side * (Math.sin(bankAngle) * oilY + Math.cos(bankAngle) * 0.56 * b),
+              Math.cos(bankAngle) * oilY - Math.sin(bankAngle) * 0.56 * b,
+              station,
+            ];
       route(
         group,
         'Turbocharger oil feed',
-        [
-          [x, y + size * 0.2, z + b * 0.3],
-          [x - Math.sign(x) * b * 0.45, y + b * 0.55, z + b * 0.3],
-          [Math.sign(x) * b * 0.53, b * 0.35, z * 0.55],
-        ],
+        [[x, y + size * 0.2, z + b * 0.3], [x - Math.sign(x) * b * 0.45, y + b * 0.55, z + b * 0.3], oilPort],
         b * 0.022,
         m.steel,
       );
       route(
         group,
-        'Turbocharger gravity oil drain',
+        'Turbocharger oil return',
         [
           [x, y - size * 0.2, z + b * 0.3],
-          [x - Math.sign(x) * b * 0.3, b * 0.05, z + b * 0.3],
-          [Math.sign(x) * b * 0.6, -b * 0.3, z * 0.55],
+          [x - side * b * 0.31, Math.min(y - 0.28 * b, 0.05 * b), z + 0.3 * b],
+          [side * b * 0.62, Math.min(-b * 0.33, Math.max(-0.93 * b, y - b * 0.4)), station],
         ],
         b * 0.05,
         m.dark,
       );
-      const bank = layout.banked && layout.count === 2 ? (index ? layout.exhaustPorts.length - 1 : 0) : 0;
-      const source = layout.exhaustPorts[bank];
-      const split = config.turboArchitecture === 'twinscroll';
+      const source = layout.exhaustPorts[unit.portIndex];
+      const feed = (from: XYZ, to: XYZ, name: string, r: number) => {
+        const matched = Math.hypot(...from.map((v, k) => v - to[k])) < 1e-5;
+        // Even a direct flange has a short flow path within the neck.
+        const end = add(to, 0, -up * 0.21 * b);
+        if (plan.flat) {
+          const path: XYZ[] = [from, add(from, 0, -0.33 * b), [to[0], from[1] - 0.33 * b, to[2]], end];
+          route(induction, name, path, r, m.exhaustMetal, 'exhaust');
+          return;
+        }
+        const via: XYZ = plan.radial ? [to[0], to[1] + b * 0.55, from[2]] : [from[0], from[1] - 0.22 * b, from[2]];
+        route(
+          induction,
+          name,
+          matched ? [from, end] : [from, via, [to[0], to[1] + b * 0.13, to[2]], to, end],
+          r,
+          m.exhaustMetal,
+          'exhaust',
+        );
+      };
       if (split) {
-        box(group, b * 0.16, b * 0.32, b * 0.43, m.exhaustMetal, ...inlet, true);
-        box(group, b * 0.17, b * 0.33, b * 0.035, m.steel, ...inlet);
-        const bankIndex = bank;
-        for (const [laneIndex, laneSource] of layout.exhaustScrollPorts[bankIndex].entries()) {
-          const lane = laneIndex ? 1 : -1;
-          route(
-            induction,
-            `Separated twin-scroll runner ${laneIndex + 1}`,
-            [
-              laneSource,
-              [x + Math.sign(x) * b, laneSource[1], laneSource[2]],
-              [x + Math.sign(x) * b, inlet[1], hotZ + lane * b * 0.15],
-              add(inlet, 0, 0, lane * b * 0.105),
-            ],
-            b * 0.085,
-            m.exhaustMetal,
-            'exhaust',
-          );
+        box(group, b * 0.32, b * 0.3, b * 0.035, m.steel, ...add(inlet, 0, -b * 0.15));
+        for (const [lane, from] of layout.exhaustScrollPorts[unit.portIndex].entries()) {
+          feed(from, add(inlet, 0, 0, (lane ? 1 : -1) * b * 0.15), 'Separated twin-scroll runner ' + (lane + 1), 0.099 * b);
           if (!index)
-            for (const bankPorts of layout.exhaustScrollPorts.slice(1, layout.count === 1 ? undefined : -1)) {
-              const otherSource = bankPorts[laneIndex];
+            for (const other of layout.exhaustScrollPorts.slice(1, layout.count === 1 ? undefined : -1)) {
               route(
                 induction,
-                `Opposite-bank separated scroll ${laneIndex + 1} crossover`,
-                crossover(otherSource, laneSource, laneIndex),
-                b * 0.085,
+                'Opposite-bank separated scroll ' + (lane + 1) + ' crossover',
+                crossover(other[lane], from, lane),
+                b * 0.099,
                 m.exhaustMetal,
                 'exhaust',
               );
             }
         }
-      } else
-        route(
-          induction,
-          'Exhaust collector to turbine inlet',
-          [source, [x + Math.sign(x) * b * 0.9, source[1] + b * 0.3, source[2]], [x + Math.sign(x) * b * 0.95, inlet[1], hotZ], inlet],
-          b * 0.14,
-          m.exhaustMetal,
-          'exhaust',
-        );
-      if (!split && layout.exhaustPorts.length > 1 && !index)
-        for (const source2 of layout.exhaustPorts.slice(1, layout.count === 1 ? undefined : -1))
-          route(induction, 'Opposite-bank turbine crossover', crossover(source2, source), b * 0.14, m.exhaustMetal, 'exhaust');
+      } else {
+        feed(source, inlet, 'Exhaust collector to turbine inlet', b * 0.145);
+        if (!index)
+          for (const other of layout.exhaustPorts.slice(1, layout.count === 1 ? undefined : -1)) {
+            route(induction, 'Opposite-bank turbine crossover', crossover(other, source), b * 0.163, m.exhaustMetal, 'exhaust');
+          }
+      }
       if (config.turboArchitecture === 'vgt') {
-        cyl(group, size * 0.21, b * 0.16, m.dark, x + size * 1.08, y + size * 0.1, hotZ);
+        cyl(group, size * 0.21, b * 0.16, m.dark, x + side * size * 1.08, y + size * 0.1, hotZ);
         route(
           group,
           'VGT actuator linkage',
           [
-            [x + size * 1.08, y + size * 0.1, hotZ],
-            [x + size * 0.7, y + size * 0.5, hotZ],
+            [x + side * size * 1.08, y + size * 0.1, hotZ],
+            [x + side * size * 0.7, y + size * 0.5, hotZ],
           ],
           b * 0.025,
           m.steel,
@@ -526,13 +612,13 @@ export function buildInductionScene(config: SimConfig, plan: AssemblyPlan, conte
           guide.rotation.z = a + 0.45;
         }
       } else {
-        const seat: XYZ = [x + Math.sign(x) * (size + b * 0.23), y + size * 0.2, hotZ + b * 0.26];
+        const seat: XYZ = [x - side * hotSize * 0.85, y + up * b * 0.27, hotZ + b * 0.38];
         // Exhaust enters above the seat and leaves laterally into the downpipe.
         poppet(group, seat, 'gate');
         route(
           group,
           'Wastegate bypass around turbine wheel',
-          [inlet, add(seat, 0, b * 0.2), seat, add(seat, 0, -b * 0.05), [x, y, hotZ + b * 0.36]],
+          [add(inlet, 0, -up * b * 0.17), add(seat, 0, b * 0.22), seat, add(seat, 0, -b * 0.05), [x, y, hotZ + b * 0.36]],
           b * 0.064,
           m.exhaustMetal,
           'gate',
@@ -541,37 +627,12 @@ export function buildInductionScene(config: SimConfig, plan: AssemblyPlan, conte
       const outlet: XYZ = [x, y, hotZ + b * 0.22];
       trace(group, 'exhaust', [
         inlet,
-        [x, inlet[1], hotZ],
-        [x - Math.sign(x) * hotSize * 0.6, y + hotSize * 0.42, hotZ],
+        [inlet[0], y, hotZ],
+        [x - side * hotSize * 0.62, y - hotSize * 0.42, hotZ],
         [x, y, hotZ],
         outlet,
       ]);
-      const stop = Math.max(rear, hotZ + b * 1.25);
-      const radius = b * { restrictive: 0.118, street: 0.145, performance: 0.162, race: 0.184 }[config.exhaustType];
-      const yOut = -b * 0.6;
-      let next = stop + b * 0.12;
-      if (config.applicationType === 'car' && config.catalyst !== 'none') {
-        const length = b * (config.catalyst === 'high_flow' ? 0.42 : 0.66);
-        cyl(exhaust, radius * 1.48, length, m.exhaustMetal, x, yOut, next + length / 2, 'z');
-        next += length + b * 0.08;
-      }
-      for (let s = 0; s < (config.silencerCount ?? 0); s++) {
-        const size = Math.cbrt((config.silencerVolumeL ?? 8) / 8);
-        const r = b * (0.18 + 0.117 * size),
-          length = b * (0.33 + 0.48 * size);
-        cyl(exhaust, r, length, m.steel, x, yOut, next + length / 2, 'z');
-        for (const dz of [next, next + length]) cyl(exhaust, r + b * 0.014, b * 0.033, m.exhaustMetal, x, yOut, dz, 'z');
-        next += length + b * 0.08;
-      }
-      const tail: XYZ = [x, yOut, next + b * (0.35 + 0.17 * (config.tailpipeLengthM ?? 1))];
-      route(
-        exhaust,
-        'Turbine outlet to exhaust tailpipe',
-        [outlet, [x, y, hotZ + b * 0.5], [x, yOut, stop], [x, yOut, stop + b * 0.1], tail],
-        radius,
-        m.exhaustMetal,
-        'exhaust',
-      );
+      buildDownpipe(config, plan, context, exhaust, outlet, route, index);
       filter(cold.inlet, -1, size * 0.455);
     }
     if (config.turboArchitecture === 'sequential') {
@@ -580,7 +641,17 @@ export function buildInductionScene(config: SimConfig, plan: AssemblyPlan, conte
       const pivot: XYZ = layout.banked ? [0, -b * 1.6, rear + b * 0.55] : [c[0] + b * 0.8, b * 0.2, (a[2] + c[2]) / 2];
       const start = add(a, 0, -0.45 * b, 0.63 * b),
         end = add(c, 0, -0.45 * b, 0.63 * b);
-      const path: XYZ[] = layout.banked ? [start, [a[0], pivot[1], rear], pivot, [c[0], pivot[1], rear], end] : [start, pivot, end];
+      const path: XYZ[] = layout.banked
+        ? [
+            start,
+            [a[0], pivot[1], start[2]],
+            [a[0], pivot[1], pivot[2]],
+            pivot,
+            [c[0], pivot[1], pivot[2]],
+            [c[0], pivot[1], end[2]],
+            end,
+          ]
+        : [start, pivot, end];
       route(induction, 'Sequential turbine bypass crossover', path, b * 0.12, m.exhaustMetal);
       cyl(induction, b * 0.2, b * 0.25, m.dark, ...pivot, layout.banked ? 'x' : 'z');
     }
@@ -616,7 +687,10 @@ export function buildInductionScene(config: SimConfig, plan: AssemblyPlan, conte
   } else {
     const screw = config.blowerType === 'twinscrew',
       banked = layout.banked;
-    const centre: XYZ = [banked ? 0 : -b * 1.65, deck + b * (banked ? 1.68 : 1.85), 0];
+    const mount = layout.intakePorts[0];
+    const pad = plan.bankCount <= 2 ? mount[1] : deck + 0.77 * b;
+    const air = config.intercoolerType !== 'water_air' && config.intercoolerType !== 'none';
+    const centre: XYZ = [banked ? 0 : -b * 1.65, pad + b * (air ? 1.34 : config.intercoolerType === 'none' ? 0.78 : 1.13), 0];
     const length = Math.max(b, Math.min(plan.length * 0.68, b * 3.5));
     const spacing = b * 0.49;
     const casingWidth = b * 1.32;
@@ -680,12 +754,16 @@ export function buildInductionScene(config: SimConfig, plan: AssemblyPlan, conte
     cyl(induction, b * 0.135, noseDepth - b * 0.1, m.iron, right, centre[1], driven.position.z + noseDepth / 2 + b * 0.05, 'z');
     cyl(driven, b * 0.065, noseDepth, m.steel, 0, 0, noseDepth / 2, 'z');
     const inlet = add(centre, 0, 0, caseDepth / 2 + b * 0.08);
-    const intakeEnd = add(inlet, -b * 0.48, 0, b * 0.4);
+    const intakeEnd = add(inlet, 0, 0, b * 0.46);
+    cyl(induction, b * 0.225, b * 0.3, m.aluminium, ...add(inlet, 0, 0, b * 0.23), 'z', 18);
+    for (const dz of [0.079, 0.377]) box(induction, b * 0.46, b * 0.46, b * 0.042, m.steel, ...add(inlet, 0, 0, b * dz), true);
+    cyl(induction, b * 0.105, b * 0.15, m.dark, ...add(inlet, b * 0.24, 0, b * 0.24), 'x', 12);
+    box(induction, b * 0.13, b * 0.23, b * 0.17, m.dark, ...add(inlet, b * 0.286, b * 0.06, b * 0.25));
     route(induction, 'Supercharger throttle inlet', [intakeEnd, add(inlet, 0, 0, b * 0.18), inlet], b * 0.18, m.aluminium, 'fresh');
     filter(intakeEnd, 1, b * 0.18);
-    const outlet = add(centre, 0, -b * 0.41, screw ? -length * 0.32 : 0);
+    const outlet = add(centre, 0, -b * 0.41, 0);
     box(induction, b * 0.65, b * 0.34, b * 0.45, m.aluminium, ...add(outlet, 0, b * 0.04), true);
-    outletPoints.push(add(outlet, 0, 0, -b * 0.2));
+    outletPoints.push(add(outlet, 0, -0.14 * b));
     for (const direction of [-1, 1])
       trace(induction, 'compressor', [
         inlet,
@@ -718,134 +796,6 @@ export function buildInductionScene(config: SimConfig, plan: AssemblyPlan, conte
     box(flap, b * 0.155, b * 0.032, b * 0.04, m.brass, b * 0.055, b * 0.23, 0);
   }
 
-  const positiveDisplacement = config.induction === 'supercharger' && config.blowerType !== 'centrifugal';
-  const rearDrive = config.applicationType === 'plane' && config.induction === 'supercharger' && !positiveDisplacement;
-  const chargeJoin: XYZ = outletPoints.length === 1 ? outletPoints[0] : [layout.units[0].centre[0], deck + b * 1.1, front - b * 0.88];
-  if (outletPoints.length > 1)
-    for (const source of outletPoints)
-      route(
-        induction,
-        'Parallel compressor outlet merge',
-        [source, add(source, 0, b * 0.48), [source[0], deck + b * 1.1, front - b * 0.68], chargeJoin],
-        b * 0.15,
-        m.aluminium,
-        'hot',
-      );
-  const intakeJoin: XYZ = layout.intakePorts.length === 1 ? layout.intakePorts[0] : [0, deck + b * 0.65, front - b * 0.3];
-  let finalCharge = chargeJoin;
-  // Avoid the drive pulley and both belt runs at the front of the engine.
-  // A positive-displacement blower discharges below, a volute upwards.
-  function discharge(destination: XYZ): XYZ[] {
-    if (rearDrive && plan.radial) return [chargeJoin, [-b * 1.12, 0, rear + b * 1.64], [0, -b * 1.1, rear + b * 1.5], destination];
-    if (rearDrive) return [chargeJoin, [0, deck + b * 1.45, rear + b * 1.5], [0, deck + b * 1.45, front - b * 0.3], destination];
-    if (positiveDisplacement) {
-      const x = layout.banked ? b * 0.96 : -b * 2.15;
-      return [chargeJoin, [x, chargeJoin[1], (chargeJoin[2] + front) / 2], [x, chargeJoin[1], front - b * 0.88], destination];
-    }
-    if (outletPoints.length > 1) return [chargeJoin, [chargeJoin[0], destination[1] + b * 0.48, front - b * 1.15], destination];
-    const bend = add(chargeJoin, 0, b * 0.55);
-    const approach: XYZ = [bend[0], bend[1], front - b * 0.9];
-    return [chargeJoin, bend, approach, [approach[0], destination[1], front - b * 1.35], destination];
-  }
-  if (config.intercoolerType !== 'none') {
-    const ic = part('intercooler', 0, new THREE.Vector3(0, 0, -b * 1.4));
-    const water = config.intercoolerType === 'water_air',
-      side = config.intercoolerType === 'sidemount';
-    const width =
-      b * (water ? 1.25 : side ? 1.25 : config.intercoolerType === 'large_fmic' ? 3.6 : 2.5) * (0.72 + 0.28 * config.icCoreSize);
-    const centre: XYZ = water ? [0, deck + b * 0.85, front - b * 1.65] : [side ? -b * 2.8 : 0, b * 0.2, front - b * 1.5];
-    ic.name = water
-      ? 'Enclosed water-to-air charge cooler with coolant circuit'
-      : `${side ? 'Side' : 'Front'}-mount air-to-air intercooler`;
-    box(ic, width, b * (water ? 0.48 : 0.9), b * (water ? 1.15 : 0.36), m.aluminium, ...centre, true);
-    if (water) {
-      for (let fin = 0; fin < 9; fin++)
-        box(ic, width * 0.8, b * 0.02, b * 0.85, m.dark, centre[0], centre[1] + (fin - 4) * b * 0.04, centre[2]);
-      const coolantPorts: XYZ[] = [];
-      for (const side of [-1, 1]) {
-        cyl(ic, b * 0.06, b * 0.22, m.brass, centre[0] + side * width * 0.32, centre[1] + b * 0.35, centre[2]);
-        coolantPorts.push([centre[0] + side * width * 0.32, centre[1] + b * 0.46, centre[2]]);
-      }
-      const coolantZ = centre[2] - b * 0.9,
-        pump: XYZ = [centre[0] + b * 0.95, -b * 0.45, coolantZ];
-      box(ic, b * 1.3, b * 0.65, b * 0.22, m.aluminium, centre[0], -b * 0.5, coolantZ, true);
-      for (let row = 0; row < 8; row++)
-        box(ic, b * 1.22, b * 0.015, b * 0.24, m.dark, centre[0], -b * 0.77 + row * b * 0.075, coolantZ);
-      cyl(ic, b * 0.19, b * 0.3, m.dark, ...pump, 'z');
-      const coolerIn: XYZ = [centre[0] + b * 0.68, -b * 0.5, coolantZ],
-        coolerOut: XYZ = [centre[0] - b * 0.68, -b * 0.5, coolantZ];
-      const pumpIn: XYZ = add(pump, 0, 0, -b * 0.15),
-        pumpOut: XYZ = add(pump, 0, b * 0.19);
-      route(
-        ic,
-        'Warm coolant return to low-temperature radiator',
-        [
-          coolantPorts[1],
-          [centre[0] + b * 0.81, centre[1] + b * 0.62, coolantZ],
-          [centre[0] + b * 0.68, b * 0.15, coolantZ],
-          coolerIn,
-        ],
-        b * 0.045,
-        m.rubber,
-      );
-      route(
-        ic,
-        'Low-temperature radiator to circulation pump',
-        [coolerOut, [centre[0] - b, -b * 0.9, coolantZ - b * 0.3], pumpIn],
-        b * 0.045,
-        m.rubber,
-      );
-      route(
-        ic,
-        'Pumped coolant feed to charge cooler',
-        [pumpOut, [centre[0], b * 0.25, coolantZ], [centre[0] - b * 0.86, centre[1] + b * 0.62, coolantZ], coolantPorts[0]],
-        b * 0.045,
-        m.rubber,
-      );
-    } else {
-      for (let row = 0; row < 14; row++)
-        box(ic, width * 0.85, b * 0.018, b * 0.38, m.dark, centre[0], centre[1] + b * (row / 16 - 0.4), centre[2]);
-      for (const side of [-1, 1])
-        box(ic, b * 0.19, b * 0.95, b * 0.43, m.aluminium, centre[0] + (side * width) / 2, centre[1], centre[2], true);
-    }
-    const sign = !layout.isTurbo && !layout.banked ? -1 : 1;
-    const inPort: XYZ = add(centre, sign * (width / 2 + b * 0.09)),
-      outPort: XYZ = add(centre, -sign * (width / 2 + b * 0.09));
-    trace(ic, 'cooler', [inPort, outPort]);
-    const entry = add(inPort, sign * b * 0.4);
-    route(
-      ic,
-      water && positiveDisplacement ? 'Blower discharge to charge cooler' : 'Compressor hot-charge to intercooler',
-      [...discharge(entry), inPort],
-      b * 0.15,
-      m.aluminium,
-      'hot',
-    );
-    route(
-      ic,
-      'Intercooler cold-charge to intake manifold',
-      [outPort, add(outPort, -sign * b * 0.37), [outPort[0] - sign * b * 0.45, intakeJoin[1], front - b * 0.85], intakeJoin],
-      b * 0.15,
-      m.aluminium,
-      'cooled',
-    );
-    tubeCoupling(ic, inPort, b * 0.15, 'x');
-    tubeCoupling(ic, outPort, b * 0.15, 'x');
-    finalCharge = intakeJoin;
-  } else {
-    if (chargeJoin !== intakeJoin)
-      route(induction, 'Compressor discharge to intake manifold', discharge(intakeJoin), b * 0.15, m.aluminium, 'hot');
-    finalCharge = intakeJoin;
-  }
-  if (layout.intakePorts.length > 1)
-    for (const target of layout.intakePorts)
-      route(
-        induction,
-        'Charge distribution to bank plenum',
-        [finalCharge, [target[0], finalCharge[1], front - b * 0.5], target],
-        b * 0.14,
-        m.aluminium,
-        'cooled',
-      );
+  buildCharge(config, plan, context, induction, layout.intakePorts, outletPoints, route);
   return layout;
 }

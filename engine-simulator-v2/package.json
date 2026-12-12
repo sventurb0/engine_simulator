@@ -25,7 +25,11 @@
     "test:accessories": "node scripts/check-accessories.mjs",
     "test:profiles": "node scripts/check-profiles.mjs",
     "test:boost-effects": "node scripts/check-boost-effects.mjs",
-    "test:combustion": "node scripts/check-combustion.mjs"
+    "test:combustion": "node scripts/check-combustion.mjs",
+    "test:headers": "node scripts/check-headers.mjs",
+    "test:exhaust": "node scripts/check-exhaust.mjs",
+    "test:intakes": "node scripts/check-intakes.mjs",
+    "test:charge": "node scripts/check-charge.mjs"
   },
   "dependencies": {
     "@radix-ui/react-select": "^2.2.6",
