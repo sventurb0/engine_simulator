@@ -50,7 +50,7 @@ type ApplicationType = "car" | "plane" | "boat";
 
 export type SimConfig = {
   // Visual construction metadata; does not change the power or acoustic solver.
-  visualModel?: { orientation?: 'upright' | 'inverted'; cooling?: 'air' | 'water'; style?: 'modern' | 'period' };
+  visualModel?: { orientation?: 'upright' | 'inverted'; cooling?: 'air' | 'water'; style?: 'modern' | 'period'; rotaryVariant?: 'leRhone9C' | 'leRhone9J' | 'clerget9B' | 'monosoupape' };
   engineCycle?: "four" | "two";
   marineCombustion?: "spark" | "hot_bulb";
   marineExhaust?: "dry" | "wet";
@@ -603,6 +603,8 @@ function sanitizeConfig(config: Partial<SimConfig>): SimConfig {
       orientation: coerceOption(config.visualModel.orientation, ['upright','inverted'] as const, 'upright'),
       cooling: coerceOption(config.visualModel.cooling, ['air','water'] as const, 'water'),
       style: coerceOption(config.visualModel.style, ['modern','period'] as const, 'modern'),
+      ...(config.visualModel.rotaryVariant && ['leRhone9C','leRhone9J','clerget9B','monosoupape'].includes(config.visualModel.rotaryVariant)
+        ? { rotaryVariant: config.visualModel.rotaryVariant } : {}),
     } : undefined,
     applicationType: coerceOption(config.applicationType,["car","plane","boat"] as const,"car"),
     engineCycle: config.applicationType==='boat'&&config.engineCycle==='two'?'two':'four',
@@ -1406,6 +1408,7 @@ export default function EngineSimulatorV2() {
   const userPresets = useMemo(() => filteredPresets.filter((p) => p.group === "saved" && p.config.applicationType!=='plane'&&p.config.applicationType!=='boat'), [filteredPresets]);
 
   const acousticHardware = useMemo(()=>acousticProfileFor({...config,acousticIdleRpm:resolveIdleRpm(config)}),[config]);
+  const animationPoint = graphMode === "dyno" && sweepRunning ? sweepPoint : livePoint;
   const { ensureAudio, acousticStatus } = useEngineAudio({...config,startCommand,passSerial,marineDrive:graphMode==="live",acousticIdleRpm:resolveIdleRpm(config)}, graphMode === "dyno" && sweepRunning ? sweepPoint : livePoint, audioEnabled, graphMode === "dyno" && sweepRunning ? 1 : runtime.throttle);
 
   useEffect(() => {
@@ -2242,7 +2245,7 @@ export default function EngineSimulatorV2() {
 
           <div className="grid min-w-0 gap-6">
             <React.Suspense fallback={<div className="rounded-2xl border border-slate-700 bg-slate-900 p-8 text-sm text-slate-400">Building engine workspace…</div>}>
-              <EngineWorkspace config={config} rpm={graphMode === 'dyno' && sweepRunning ? sweepPoint.rpm : livePoint.rpm} running={running} startCommand={startCommand} onToggleRunning={() => { setRunning(value => !value); if (running) setSweepRunning(false); }} />
+              <EngineWorkspace config={config} rpm={animationPoint.rpm} shaftSignal={animationPoint.shaftSignal} running={running} startCommand={startCommand} onToggleRunning={() => { setRunning(value => !value); if (running) setSweepRunning(false); }} />
             </React.Suspense>
             <Card className={UI.card}>
               <CardHeader>

@@ -365,3 +365,142 @@
     transition:none
   }
 }
+
+/* The viewport is also embedded beside the control panel at desktop widths. */
+.engine-workspace {
+  container-type:inline-size
+}
+.ew-stage {
+  height:clamp(400px, 54cqw, 550px);
+  background:radial-gradient(ellipse at 50% 42%, #253549 0%, #132130 54%, #0a111b 100%)
+}
+.ew-playback {
+  padding-bottom:8px
+}
+.ew-cycle {
+  display:flex;
+  align-items:center;
+  gap:15px;
+  padding:2px 18px 12px;
+  background:#12202f;
+  color:#a3bacd;
+  font-size:11px
+}
+.ew-cycle input {
+  flex:1;
+  min-width:0;
+  accent-color:#8bbdd9;
+  cursor:ew-resize
+}
+.ew-cycle output {
+  width:3.5em;
+  text-align:right;
+  color:#cae5f8;
+  font-variant-numeric:tabular-nums
+}
+.ew-hint {
+  text-shadow:0 1px 6px #07101a;
+  color:#97afc3
+}
+.ew-footer, .ew-finish p, .ew-parts summary span {
+  color:#89a4b9
+}
+.ew-part input {
+  width:14px;
+  height:14px;
+  flex-shrink:0
+}
+.ew-part button, .ew-part-actions button {
+  font-size:11px
+}
+.ew-part-actions {
+  flex-wrap:wrap
+}
+.ew-part-actions button:hover, .ew-camera button:hover {
+  color:white
+}
+.ew-expanded {
+  overscroll-behavior:contain
+}
+@container (max-width:620px) {
+  .ew-bottom, .ew-expanded .ew-bottom {
+    grid-template-columns:1fr
+  }
+  .ew-stage {
+    height:clamp(300px, 90cqw, 400px)
+  }
+  .ew-toolbar, .ew-adjust, .ew-playback, .ew-cycle {
+    padding-inline:12px
+  }
+  .ew-toolbar {
+    gap:5px
+  }
+  .ew-playback {
+    display:grid;
+    grid-template-columns:1fr 1fr
+  }
+  .ew-playback label {
+    justify-content:center;
+    margin-left:0
+  }
+  .ew-part-list {
+    grid-template-columns:repeat(2,minmax(0,1fr))
+  }
+  .ew-part {
+    padding:6px 3px
+  }
+  .ew-adjust {
+    gap:8px
+  }
+  .ew-adjust label {
+    min-width:0;
+    gap:7px
+  }
+  .ew-adjust input {
+    width:30px
+  }
+}
+@container (max-width:420px) {
+  .ew-toolbar {
+    display:grid;
+    grid-template-columns:repeat(4,1fr)
+  }
+  .ew-toolbar-spacer {
+    display:none
+  }
+  .ew-toolbar .ew-button {
+    padding-inline:4px
+  }
+  .ew-toolbar .ew-button:last-child {
+    grid-column:1/-1
+  }
+  .ew-rpm {
+    left:12px;
+    top:10px
+  }
+  .ew-rpm strong {
+    font-size:19px
+  }
+  .ew-rpm small {
+    margin-top:1px
+  }
+  .ew-camera {
+    right:12px;
+    top:10px
+  }
+  .ew-hint {
+    font-size:9px;
+    bottom:7px
+  }
+}
+.ew-valve-caption {
+  position:absolute;
+  inset:auto 0 8px;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  gap:12px;
+  font-size:11px;
+  color:#d9e8f2;
+  text-shadow:0 1px 4px #000
+}

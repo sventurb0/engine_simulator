@@ -16,6 +16,10 @@
     "test:planes": "node scripts/check-planes.mjs",
     "test:plane-audio": "node scripts/check-plane-audio.mjs",
     "test:boats": "node scripts/check-boats.mjs",
+    "test:kinematics": "node scripts/check-kinematics.mjs",
+    "test:heads": "node scripts/check-heads.mjs",
+    "test:induction": "node scripts/check-induction.mjs",
+    "test:plumbing": "node scripts/check-plumbing.mjs",
     "test:assembly": "node scripts/check-assembly.mjs"
   },
   "dependencies": {

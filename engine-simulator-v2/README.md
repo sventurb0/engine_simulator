@@ -1,6 +1,6 @@
 # Engine Simulator V2
 
-A local Vite + React + TypeScript version of the engine simulator, focused on car engines only.
+A local Vite + React + TypeScript version of the engine simulator, with automotive, aircraft and marine presets.
 
 ## What it includes
 
@@ -171,18 +171,12 @@ Validation: `npm run test:boats` covers all 20 ratings, persistence, physical ca
 
 ### Moving 3D engine workspace
 
-The workspace above the dyno builds a component assembly from the selected configuration. Cylinder count, inline/V/flat/W/radial layout, bore and stroke, crank type, valve gear, injection, intake, headers, induction and intercooler determine the visible parts. Two-strokes omit poppet valves; sleeve-valve and rotating-cylinder examples have their own mechanisms. Radials use shared rear intake and exhaust collectors. Valve-cover style and colour are cosmetic and saved locally for each named engine.
+The Three.js workspace builds the selected reciprocating engine in units of 100 mm. Its animation clock reads the simulator without changing power, audio or saved tuning. The separate Jumo sound bench has no reciprocating assembly. There is no Wankel layout in the catalogue.
 
-Drag to orbit, right-drag to pan, and scroll or pinch to zoom. Assembled, adjustable cutaway and exploded views share component visibility, click selection and isolation. Freeze and 15-degree stepping affect only the model; Pause simulator pauses the running simulation. Animation defaults to 1/50 speed for inspection, with real time available. Aircraft start/cut commands also drive a visual warm-start approximation. Expand opens a larger workspace; Escape closes it. Component and finish changes preserve the camera, pan target, zoom and crank angle; Reset view and camera presets explicitly reframe the current assembly.
+- Drag to orbit, right-drag to pan and scroll or pinch to zoom. **Frame selected** targets a visible component. **Reset view** fits the visible model. Changing a part keeps the camera, orbit target, zoom and cycle angle.
+- Use **Internals** to see the crank, pistons and valve drive together. **Inspect valves** looks up the first bore and pauses the model. On a rotary this close-up follows the head. **Return to engine** restores the previous camera.
+- Use **Step 15°** or drag the angle slider. The range is 720° for four strokes and 360° for two strokes. The default playback rate is 1/50. The model can be frozen independently of the simulation. Aircraft start and ignition cut feed the visual start-cycle model.
+- **Cutaway** removes part of the casing. The centre setting crosses the shaft. **Exploded** separates the groups for identification, so the joints are intentionally disconnected there. Use the assembled or internal view to examine motion.
+- To see a blower, select and isolate the supercharger, choose **Frame selected**, then **Cutaway** along the crankshaft and move the cut towards zero. A turbo uses a visual rate derived from normalised spool. The simulator has no measured turbo shaft speed.
 
-The models represent engine architecture, not OEM CAD. Unknown bank angles, firing orders, casting shapes, cam profiles and pipe routing are illustrative. Radial master/articulated rods and sleeve motion are simplified. No visual component changes power or audio calibration. Existing hardware controls remain the source of truth. Five-valve heads have five distinct seats (three intake/two exhaust), with per-seat cam lobes, valve motion and clearance checks. Generic V8/V12/W12 layouts use internally consistent shared crank journals.
-
-Period presets carry explicit visual-only cooling, installation and finish metadata. Air-cooled barrels and heads have individual fins; the verified inverted Gipsy/Menasco entries mount upside down. Period finishes default to alloy and simple caps while preserving saved cosmetic overrides. Hot-bulb marine engines receive a combustion bulb, bedplate and heavy exposed flywheels. Side-valve factory/marine variants still use the generic valve-gear architecture; exact OEM castings and complete outboard drive legs remain outside this assembly model.
-
-Historical aircraft rotaries have a rotating case/cylinder assembly around a fixed shaft, mounting and fuel feed. Le Rhône-style copper intake pipes differ from single-valve Gnome transfer ports. Exhaust vents at the cylinder heads without an attached rotating collector or tailpipe. Radials have exposed rocker/pushrod and cam-ring mechanisms.
-
-Forced induction uses separate turbo, centrifugal, Roots and twin-screw constructions. Turbo layouts distinguish divided twin-scroll housings, parallel pairs, sequential pairs and VGT mechanisms, with collector-to-turbine/downpipe routing and oil lines. Centrifugal blowers have mechanical drives without an exhaust turbine; Roots lobes and screw profiles differ. Air-to-air cores and enclosed water-to-air coolers have distinct packaging. Turbo shaft RPM is not solved, so turbo impellers are inspection geometry rather than a fabricated crank-locked animation. Blower mechanisms follow their configured drive ratio. All installations and rotor profiles remain representative.
-
-Three.js loads separately from the main simulator. Stationary geometry is batched by component and material; moving assemblies retain individual transforms. Pixel ratio is capped at 1.5, offscreen/background rendering pauses, and GPU resources are released when rebuilding or unmounting. WebGL 2 is required; a rendering failure leaves the simulator controls available.
-
-`npm run test:assembly` checks every catalogue configuration for finite slider-crank motion, constant rod length, travel limits, firing at TDC, valve clearance and cam timing, then builds representative layouts and hardware variants with geometry/draw budgets, actual generated valve counts, fixed/rotating rotary transforms, visibility and cutaway/exploded checks. The existing library, physics, plane and boat suites remain applicable.
+See the [mechanical audit and checks](docs/mechanics.md), [valve gear](docs/heads.md), [induction](docs/induction.md) and [intake and exhaust](docs/plumbing.md) for assumptions, references and test commands. All geometry is procedural.
