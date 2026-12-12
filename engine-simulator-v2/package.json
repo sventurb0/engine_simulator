@@ -20,7 +20,12 @@
     "test:heads": "node scripts/check-heads.mjs",
     "test:induction": "node scripts/check-induction.mjs",
     "test:plumbing": "node scripts/check-plumbing.mjs",
-    "test:assembly": "node scripts/check-assembly.mjs"
+    "test:assembly": "node scripts/check-assembly.mjs",
+    "test:inspection": "node scripts/check-inspection.mjs",
+    "test:accessories": "node scripts/check-accessories.mjs",
+    "test:profiles": "node scripts/check-profiles.mjs",
+    "test:boost-effects": "node scripts/check-boost-effects.mjs",
+    "test:combustion": "node scripts/check-combustion.mjs"
   },
   "dependencies": {
     "@radix-ui/react-select": "^2.2.6",

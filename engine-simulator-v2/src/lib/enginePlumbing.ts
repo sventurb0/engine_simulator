@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { buildProfileIntake } from './engineProfiles';
 import type { SimConfig } from '../EngineSimulatorV2';
 import type { AssemblyPlan, Cylinder } from './engineAssembly';
 import type { InductionSceneContext } from './engineInductionScene';
@@ -181,7 +182,7 @@ export function buildBankPlumbing(config: SimConfig, plan: AssemblyPlan, cylinde
   const railX = -b * (ohv ? 0.977 : 0.78);
   const intakeWidth = Math.max(0.34 * b, Math.min(b * 0.66, (-ix + railX - b * 0.09) * 1.91));
   if (!hotBulb) {
-    if (!open) {
+    if (!open && !buildProfileIntake(config, plan, cylinders, ctx, ix, iy - b * 0.23)) {
       box(intake, intakeWidth, b * 0.53, length, m.aluminium, ix, iy, centre, true);
       box(intake, intakeWidth + b * 0.018, b * 0.036, length * 0.99, m.steel, ix, iy + b * 0.14, centre);
       if (boosted || !centralFuel) cyl(intake, b * 0.19, b * 0.14, m.steel, ix, iy, port[2], 'z');

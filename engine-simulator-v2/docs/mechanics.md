@@ -22,6 +22,16 @@ Bore, stroke, cycle, cylinder count, crank options, configured timing and hardwa
 
 Aircraft show the output flange and short blade roots for visibility. The rotary hub is bolted to the case. Other aircraft use the configured reduction ratio. Full blades, remote accessories, cooling circuits, full port passages, side-valve castings, exact sleeve registration and marine outboard legs are outside the model. Two-strokes have no poppet train. Historical rotary presets are naturally aspirated. Hypothetical boosted versions retain simulator settings, with incompatible external hardware omitted and labelled in the viewer. Old custom rotaries with no variant metadata default to the front-inlet pattern when equipped with two valves. A manual combination can still produce pipe or accessory interference.
 
+## Workshop and inspection
+
+The second pass starts at `5c2012c` on `codex/mechanical-inspection`. The renderer samples the selected live or dyno operating point. Controls for viewing, stepping and seeking affect the displayed motion only. The original presets, saved engine schema, worklets and solvers are untouched. The simulator provides no pressure trace or exhaust metal temperature. See [combustion](combustion.md) and [boost](boost-effects.md) for the visual assumptions.
+
+- The inspector measures local crank angle and crown displacement from the cylinder motion solver. Piston speed is the magnitude of a numerical derivative at the displayed engine RPM. The stroke strip marks nominal intervals of 180°. Configured valve events can overlap those boundaries. Firing order follows the assembly plan, including inferred orders and paired events. Picking the outer casting selects the nearest bore. The numbered controls select it directly.
+- The workshop finish samples neighbouring occupied cells around static surface normals once per assembly. This approximates short-range contact shading in the assembled pose. It does not recompute occlusion as parts separate. Moving meshes use neutral vertex colours where they share a material. Engineering and X-ray reuse the same geometry and restore the workshop paint when switched back. The X-ray shell is a transparent surface with depth writes disabled. Layer sorting and very dense installations can obscure details. Use component isolation for a clear path.
+- Label anchors project a sample of vertices on a visible component, respecting the cut plane. Labels can point through nearer parts. Dragging, panning, zooming, framing or recalling a saved view stops automatic orbit. A camera bookmark is independent of engine tuning, appearance and playback. It falls back to the current session when browser storage is unavailable. Presentation uses native full screen where available and a viewport-sized stage elsewhere.
+- The sleeve model leaves a small radial display clearance between the ring pack and oscillating sleeve. Sleeve walls participate in the cut. A single-valve rotary without explicit closing data keeps its head valve open for about the first 90° of induction, as described in the Gnome reference in [combustion](combustion.md).
+- [Catalogue hardware](profiles.md) and [accessory drives](accessories.md) are illustrative. The two Merlin entries share one family envelope and preserve the simulator's naturally aspirated configuration. Their historical superchargers are absent.
+
 ## Reproducing the checks
 
 From the application directory after `npm ci`, run the following.
@@ -33,6 +43,11 @@ npm run test:kinematics
 npm run test:heads
 npm run test:induction
 npm run test:plumbing
+npm run test:accessories
+npm run test:profiles
+npm run test:inspection
+npm run test:boost-effects
+npm run test:combustion
 npm run test:library
 npm run test:physics
 npm run test:calibration

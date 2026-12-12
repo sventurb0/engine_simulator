@@ -203,7 +203,7 @@ export function planAssembly(config: SimConfig) {
     },
     {
       id: 'fuel',
-      label: 'Fuel system',
+      label: config.marineCombustion === 'hot_bulb' ? 'Fuel system' : 'Fuel & ignition',
       detail: rotating
         ? config.valvesPerCylinder === 1
           ? 'Fixed fuel/air feed through hollow shaft'
@@ -307,7 +307,11 @@ export function valveEvent(config: SimConfig, intake: boolean) {
   const overlap = (config.camOverlapDeg ?? 20) / 2;
   const advance = intake && !pushPull && config.acousticVtcMode === 'on' ? (config.intakeCamAdvanceDeg ?? 0) : 0;
   const before = intake ? (pushPull ? 0 : (v?.inletOpen ?? overlap)) : (v?.exhaustOpen ?? 40);
-  const after = intake ? (v?.inletClose ?? 40) : pushPull ? 0 : (v?.exhaustClose ?? overlap);
+  const after = intake
+    ? (v?.inletClose ?? 40)
+    : pushPull
+      ? 0
+      : (v?.exhaustClose ?? (config.engineLayout === 'rotary9' && config.valvesPerCylinder === 1 ? 90 : overlap));
   const open = ((intake ? 360 : 180) - before - advance) * rad;
   const duration = (180 + before + after) * rad;
   const peak = ((intake ? v?.inletLiftMm : v?.exhaustLiftMm) ?? Math.min(9, config.bore * 0.12)) / 100;

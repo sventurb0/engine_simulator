@@ -1,3 +1,4 @@
+import { engineProfile } from './engineProfiles';
 import * as THREE from 'three';
 import type { SimConfig } from '../EngineSimulatorV2';
 import { TAU, cylinderCycle, valveEvent, valveLayout, valveLift, type AssemblyPlan, type Cylinder } from './engineAssembly';
@@ -381,8 +382,10 @@ export function buildValveGear(
         follower.position.set(camX, stemY, c.z + lane);
         const dx = stemX - camX,
           dz = seat.z - lane;
-        box(follower, Math.hypot(dx, dz) + 0.13 * b, 0.042 * b, b * 0.096, steel, dx / 2, 0.021 * b, dz / 2).rotation.y =
-          -Math.atan2(dz, dx);
+        box(follower, Math.hypot(dx, dz) + 0.13 * b, 0.042 * b, b * 0.096, steel, dx / 2, 0.021 * b, dz / 2).rotation.y = -Math.atan2(
+          dz,
+          dx,
+        );
         cyl(follower, 0.061 * b, 0.022 * b, steel, 0, b * 0.053, 0, 'y', 12);
       }
       updates.push(() => {
@@ -692,6 +695,7 @@ export function valveCover(
       cyl(cover, b * 0.068, b * 0.068, steel, 0, top - 0.078 * b, c.z, 'y', 12);
       cyl(cover, b * 0.048, b * 0.071, rubber, 0, top - 0.056 * b, c.z, 'y', 12);
     }
+  if (['merlin', 'ls3'].includes(engineProfile(config) ?? '')) return;
   const x = (twin ? 0.327 : 0.199) * b,
     z = centre - length * 0.28;
   cyl(cover, b * 0.145, b * 0.071, paint, x, top + 0.018 * b, z, 'y', 24);

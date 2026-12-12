@@ -1,3 +1,9 @@
+import { createFinish } from './engineFinish';
+import { buildBoostEffects } from './engineBoostEffects';
+import { buildCombustion } from './engineCombustion';
+import { buildAccessories } from './engineAccessories';
+import { engineProfile, buildProfiles } from './engineProfiles';
+import type { VisualState } from './enginePresentation';
 import { instanceMechanisms } from './engineInstances';
 import { bottomEnd, turned } from './engineBottomEnd';
 import { buildValveGear, headCasting, radialCams, valveCover } from './engineHeadScene';
@@ -11,6 +17,9 @@ import { cylinderMotion, planAssembly, TAU, type PartId } from './engineAssembly
 
 export type AssemblyAppearance = { colour: string; cover: 'ribbed' | 'smooth' | 'classic' };
 export type AssemblyView = {
+  style?: import('./enginePresentation').FinishMode;
+  internals?: boolean;
+  cylinder?: number | null;
   mode: 'assembled' | 'cutaway' | 'exploded';
   cut: number;
   explode: number;
@@ -72,9 +81,8 @@ export function createEngineAssembly(config: SimConfig, appearance: AssemblyAppe
   const blue = mat('#3c709c', 0.55, 0.4);
   const paint = mat(appearance.colour, 0.4, 0.43, true);
   const gasket = mat('#171b21', 0.2, 0.8, true);
-  const glow = mat('#f39b43', 0.05, 0.45);
-  glow.emissive.set('#ff6d16');
-  glow.emissiveIntensity = 0.7;
+  exhaustMetal.userData.exhaust = true;
+  iron.userData.iron = true;
   function mesh(parent: THREE.Object3D, geometry: THREE.BufferGeometry, material: THREE.MeshStandardMaterial, x = 0, y = 0, z = 0) {
     geometries.add(geometry);
     const item = new THREE.Mesh(geometry, material);
@@ -319,6 +327,7 @@ export function createEngineAssembly(config: SimConfig, appearance: AssemblyAppe
     // the hub, keeping full-size blades out of the inspection volume.
     const hub = moving(plan.rotating ? block : crankPart);
     hub.userData.role = 'propeller-hub';
+    if (engineProfile(config) === 'merlin') hub.position.set(0, 0.96 * b, -1.05 * b);
     const ratio = plan.rotating ? 1 : (config.propellerRatio ?? 1);
     if (!plan.rotating)
       updates.push((a) => {
@@ -555,6 +564,8 @@ export function createEngineAssembly(config: SimConfig, appearance: AssemblyAppe
       }
       const piston = moving(pistons);
       piston.position.z = c.z;
+      // Leave visible radial clearance to the oscillating, faceted sleeve wall.
+      if (config.sleeveValves) piston.scale.set(0.982, 1, 0.982);
       piston.userData.mechanism = 'piston';
       piston.userData.cylinderIndex = c.index;
       const rod = moving(pistons);
@@ -566,8 +577,6 @@ export function createEngineAssembly(config: SimConfig, appearance: AssemblyAppe
       crankThrow.position.z = c.z;
       crankThrow.userData.mechanism = 'crank-throw';
       crankThrow.userData.cylinderIndex = c.index;
-      const combustion = moving(pistons);
-      cyl(combustion, b * 0.43, b * 0.044, glow);
       const state = cylinderMotion(plan, c, 0);
       updates.push((a, _turbo, firing) => {
         cylinderMotion(plan, c, a, state);
@@ -575,8 +584,6 @@ export function createEngineAssembly(config: SimConfig, appearance: AssemblyAppe
         rod.position.set(state.pinX / 2, (state.pinY + state.pistonY) / 2, c.z);
         rod.rotation.z = Math.atan2(state.pinX, state.pistonY - state.pinY);
         crankThrow.rotation.z = -(plan.rotating ? c.throwPhase : a + c.throwPhase);
-        combustion.position.set(0, state.pistonY + plan.pistonHeight / 2 + b * 0.035, c.z);
-        combustion.visible = !!firing && state.cycleAngle < 0.65;
       });
     }
     buildBankPlumbing(config, plan, cylinders, {
@@ -686,7 +693,7 @@ export function createEngineAssembly(config: SimConfig, appearance: AssemblyAppe
     }
   }
 
-  buildInductionScene(config, plan, {
+  const engineContext = {
     part,
     moving,
     mesh,
@@ -698,7 +705,10 @@ export function createEngineAssembly(config: SimConfig, appearance: AssemblyAppe
     updates,
     front,
     rear,
-  });
+  };
+  buildInductionScene(config, plan, engineContext);
+  buildProfiles(config, plan, engineContext);
+  buildAccessories(config, plan, engineContext);
 
   // Merge stationary geometry by material within each removable assembly.
   // Pistons, rods, cranks and valve mechanisms remain independent transforms.
@@ -762,14 +772,19 @@ export function createEngineAssembly(config: SimConfig, appearance: AssemblyAppe
     p.group.traverse((object) => {
       if (!(object instanceof THREE.Mesh)) return;
       const original = object.material as THREE.MeshStandardMaterial;
-      if (original === glow) return;
+
       if (!clones.has(original)) {
         const clone = original.clone();
         materials.add(clone);
         if (original === paint) finishes.add(clone);
         // Keep each external pipe, its clamps and the cooler intact. Clip
         // the castings surrounding the moving mechanisms.
-        if (['block', 'covers', 'head'].includes(p.id) || (p.id === 'induction' && shells.has(original))) shells.add(clone);
+        if (
+          (config.sleeveValves && p.id === 'valvetrain' && original === brass) ||
+          ['block', 'covers', 'head'].includes(p.id) ||
+          (p.id === 'induction' && shells.has(original))
+        )
+          shells.add(clone);
         clones.set(original, clone);
       }
       object.material = clones.get(original)!;
@@ -780,6 +795,9 @@ export function createEngineAssembly(config: SimConfig, appearance: AssemblyAppe
   updates.forEach((fn) => fn(0));
   instances.sync();
   const initialBounds = new THREE.Box3().setFromObject(root);
+  const finish = createFinish(root, initialBounds, plan.bore, partMaterials, shells, finishes);
+  const combustion = buildCombustion(config, plan, root);
+  const boost = buildBoostEffects(config, plan, root);
   let previousMode = '';
   let previousSelected: PartId | null | undefined;
   return {
@@ -787,15 +805,16 @@ export function createEngineAssembly(config: SimConfig, appearance: AssemblyAppe
     plan,
     bounds: initialBounds,
     setColour(colour: string) {
-      finishes.forEach((m) => m.color.set(colour));
+      finish.colour(colour);
     },
-    update(angle: number, view: AssemblyView, turboPhase = 0, firing = true) {
+    update(angle: number, view: AssemblyView, turboPhase = 0, firing = true, state?: VisualState, dt = 0) {
       // Rotating-cylinder engines keep the crank fixed while their case revolves.
       // Use the same forward cycle phase for both architectures. On a rotary
       // the positive case rotation cancels the crank's relative -angle motion,
       // leaving its eccentric fixed without running the valve cycle backwards.
       // A chamber close-up uses the cylinder frame. Only head and valve
       // gear are visible there, so scrubbing keeps the selected bore in view.
+      finish.apply(view.style ?? 'workshop');
       body.rotation.z = plan.rotating ? (view.inspectCaseAngle ?? angle) : 0;
       for (let i = 0; i < updates.length; i++) updates[i](angle, turboPhase, firing);
       for (const p of parts) {
@@ -826,8 +845,14 @@ export function createEngineAssembly(config: SimConfig, appearance: AssemblyAppe
           });
         previousSelected = view.selected;
       }
+      if (state) {
+        combustion.update(angle, view, state, dt);
+        boost.update(angle, view, state, dt);
+      }
     },
     dispose() {
+      combustion.dispose();
+      boost.dispose();
       instances.dispose();
       geometries.forEach((g) => g.dispose());
       materials.forEach((m) => m.dispose());

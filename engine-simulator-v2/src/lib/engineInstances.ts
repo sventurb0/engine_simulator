@@ -50,6 +50,7 @@ export function instanceMechanisms(parts: Entry[], body: THREE.Group, makePart: 
       mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       mesh.frustumCulled = false;
       mesh.name = sources[0].userData.mechanism;
+      mesh.userData.cylinders = sources.map((source) => source.userData.cylinderIndex);
       parent.add(mesh);
       batches.push({ mesh, sources });
     }

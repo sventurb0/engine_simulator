@@ -2245,7 +2245,7 @@ export default function EngineSimulatorV2() {
 
           <div className="grid min-w-0 gap-6">
             <React.Suspense fallback={<div className="rounded-2xl border border-slate-700 bg-slate-900 p-8 text-sm text-slate-400">Building engine workspace…</div>}>
-              <EngineWorkspace config={config} rpm={animationPoint.rpm} shaftSignal={animationPoint.shaftSignal} running={running} startCommand={startCommand} onToggleRunning={() => { setRunning(value => !value); if (running) setSweepRunning(false); }} />
+              <EngineWorkspace config={config} rpm={animationPoint.rpm} shaftSignal={animationPoint.shaftSignal} point={animationPoint} throttle={graphMode === "dyno" && sweepRunning ? 1 : runtime.throttle} running={running} startCommand={startCommand} onToggleRunning={() => { setRunning(value => !value); if (running) setSweepRunning(false); }} />
             </React.Suspense>
             <Card className={UI.card}>
               <CardHeader>

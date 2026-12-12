@@ -174,9 +174,14 @@ Validation: `npm run test:boats` covers all 20 ratings, persistence, physical ca
 The Three.js workspace builds the selected reciprocating engine in units of 100 mm. Its animation clock reads the simulator without changing power, audio or saved tuning. The separate Jumo sound bench has no reciprocating assembly. There is no Wankel layout in the catalogue.
 
 - Drag to orbit, right-drag to pan and scroll or pinch to zoom. **Frame selected** targets a visible component. **Reset view** fits the visible model. Changing a part keeps the camera, orbit target, zoom and cycle angle.
-- Use **Internals** to see the crank, pistons and valve drive together. **Inspect valves** looks up the first bore and pauses the model. On a rotary this close-up follows the head. **Return to engine** restores the previous camera.
+- Use **Internals** to see the crank, pistons and valve drive together. **Inspect valves** looks up the selected bore (the first by default) and pauses the model. On a rotary this close-up follows the head. **Return to engine** restores the previous camera.
 - Use **Step 15°** or drag the angle slider. The range is 720° for four strokes and 360° for two strokes. The default playback rate is 1/50. The model can be frozen independently of the simulation. Aircraft start and ignition cut feed the visual start-cycle model.
 - **Cutaway** removes part of the casing. The centre setting crosses the shaft. **Exploded** separates the groups for identification, so the joints are intentionally disconnected there. Use the assembled or internal view to examine motion.
 - To see a blower, select and isolate the supercharger, choose **Frame selected**, then **Cutaway** along the crankshaft and move the cut towards zero. A turbo uses a visual rate derived from normalised spool. The simulator has no measured turbo shaft speed.
+- Click a piston or choose a number in the firing order. The inspector reports the local cycle angle, piston travel, speed and available valve lifts. Choose a stroke, compression TDC or the spark angle to freeze at that event. The simulator and audio can keep running.
+- **Workshop** uses cast and machined finishes. **Engineering** separates systems by colour. **X-ray** fades housings around the moving hardware. **Combustion** opens a cutaway from a closed model. Select **Airflow** on a running boosted engine for charge and exhaust directions.
+- **Labels** follows components as you orbit. **Save view** stores one camera position, target and zoom per engine name in this browser. **Recall view** restores it. **Present** fills the screen. Drag to interrupt auto orbit and use **Exit** or Escape to return.
+
+See the [catalogue profiles](docs/profiles.md), [accessories](docs/accessories.md), [combustion](docs/combustion.md) and [boost effects](docs/boost-effects.md) for the inspection features and their limits.
 
 See the [mechanical audit and checks](docs/mechanics.md), [valve gear](docs/heads.md), [induction](docs/induction.md) and [intake and exhaust](docs/plumbing.md) for assumptions, references and test commands. All geometry is procedural.

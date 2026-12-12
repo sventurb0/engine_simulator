@@ -251,7 +251,7 @@ try {
         const hub = roles.get('propeller-hub');
         const rotation = plan.rotating ? angle : -angle * (config.propellerRatio ?? 1);
         assert.ok(hub, 'Aircraft output flange present');
-        assert.ok(gap(point(hub,1,0,0), point(assembly.root,Math.cos(rotation),Math.sin(rotation),0))<1e-8,
+        assert.ok(gap(point(hub,1,0,0), point(assembly.root,Math.cos(rotation),Math.sin(rotation)+hub.position.y,hub.position.z))<1e-8,
           'Propeller flange follows rotary case or configured reduction ratio');
       }
       for (const c of assembly.plan.cylinders) {
@@ -300,6 +300,29 @@ try {
       assembly.update(first.firing + 465 * Math.PI / 180, view);
       assert.ok(target.position.distanceTo(closed) > .01, 'Rendered valve movement follows the intake event');
       assert.ok(seats[0].inlet);
+    }
+    // Style transitions must preserve geometry, restore paint and avoid baking
+    // shadow colours into unlit vertex channels on shared moving hardware.
+    const workshop = new Map();
+    assembly.update(1, view);
+    assembly.root.traverse(o => {
+      if (!o.isMesh || !o.material.isMeshStandardMaterial || o.userData.effect) return;
+      const m = o.material;
+      if (m.vertexColors) assert.equal(o.geometry.attributes.color?.count, o.geometry.attributes.position.count);
+      workshop.set(o, [o.geometry, m, m.color.getHex(), m.metalness, m.roughness]);
+    });
+    assembly.update(1, { ...view, style: 'engineering' });
+    assert.ok([...workshop.keys()].some(o => o.material.roughness === .67));
+    assembly.update(1, { ...view, style: 'xray' });
+    assert.ok([...workshop.keys()].some(o => o.material.transparent && !o.material.depthWrite));
+    assembly.update(1, view);
+    for (const [o, [geometry, m, colour, metal, rough]] of workshop) {
+      assert.equal(o.geometry, geometry);
+      assert.equal(o.material, m);
+      assert.equal(m.color.getHex(), colour);
+      assert.equal(m.metalness, metal);
+      assert.equal(m.roughness, rough);
+      assert.ok(!m.transparent && m.depthWrite);
     }
     let triangles = 0, draws = 0;
     assembly.root.traverse(o => { if (o.isMesh) { triangles += (o.isInstancedMesh ? o.count : 1) * (o.geometry.index?.count ?? o.geometry.attributes.position.count) / 3; draws++; } });

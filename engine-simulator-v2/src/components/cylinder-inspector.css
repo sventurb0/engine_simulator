@@ -1,0 +1,214 @@
+.ew-ci {
+  background: #101d2b;
+  color: #dce6ef;
+  border-top: 1px solid var(--ew-border);
+  padding: 9px 18px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.ew-ci-order,
+.ew-ci-buttons,
+.ew-ci-heading,
+.ew-ci-links {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+.ew-ci-buttons {
+  gap: 4px;
+  max-width: 100%;
+}
+.ew-ci button {
+  cursor: pointer;
+  line-height: 1.3;
+  font-size: 11px;
+  background: none;
+  padding: 4px 0;
+  color: #99c8e9;
+}
+.ew-ci button:focus-visible {
+  outline: 2px solid #9ad7ff;
+  outline-offset: 2px;
+}
+.ew-ci-buttons button {
+  position: relative;
+  min-width: 29px;
+  height: 28px;
+  padding: 0 5px;
+  border: 1px solid #344c62;
+  background: #152638;
+  color: #c1d2e0;
+  border-radius: 5px;
+}
+.ew-ci-buttons button[aria-pressed='true'] {
+  color: #e5f6ff;
+  background: #244c67;
+  border-color: #84c8ee;
+}
+.ew-ci-buttons button[data-fired] {
+  color: #ffcd86;
+}
+.ew-ci-buttons button[data-fired]:after {
+  content: '';
+  position: absolute;
+  inset: auto 18% 2px;
+  height: 2px;
+  background: #f9b65a;
+  border-radius: 1px;
+}
+.ew-ci-order small {
+  font-size: 10px;
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  color: #a2b8ca;
+  gap: 6px;
+}
+.ew-ci-order i {
+  width: 11px;
+  height: 2px;
+  background: #f9b65a;
+}
+.ew-ci-detail {
+  margin-top: 9px;
+  border-top: 1px solid #293d50;
+  padding: 8px 0 1px;
+}
+.ew-ci-heading strong {
+  font-size: 12px;
+  font-weight: 600;
+}
+.ew-ci-heading span {
+  color: #acc2d2;
+}
+.ew-ci-heading button {
+  margin-left: auto;
+}
+.ew-ci-phases {
+  position: relative;
+  margin: 7px 0 11px;
+  display: grid;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+  gap: 2px;
+}
+.ew-ci-phases:after {
+  content: '';
+  position: absolute;
+  width: 3px;
+  left: var(--ci-position, 0%);
+  height: 10px;
+  border-radius: 2px;
+  transform: translateX(-50%);
+  bottom: -3px;
+  background: #fff;
+  box-shadow: 0 0 5px #030711;
+  pointer-events: none;
+}
+.ew-ci-phases button {
+  border-bottom: 2px solid var(--ci-phase);
+  background: #182c3f;
+  color: #adc1d1;
+  padding: 7px 0;
+}
+.ew-ci-phases [data-phase='Expansion'],
+.ew-ci-phases [data-phase='Downstroke'] {
+  --ci-phase: #ffb13b;
+}
+.ew-ci-phases [data-phase='Exhaust'] {
+  --ci-phase: #e17851;
+}
+.ew-ci-phases [data-phase='Intake'] {
+  --ci-phase: #40b8ff;
+}
+.ew-ci-phases [data-phase='Compression'],
+.ew-ci-phases [data-phase='Upstroke'] {
+  --ci-phase: #95e9ff;
+}
+.ew-ci-phases button[data-active] {
+  color: var(--ci-phase);
+  background: color-mix(in srgb, var(--ci-phase) 15%, #101d2b);
+}
+.ew-ci button:hover {
+  color: white;
+}
+.ew-ci-buttons button:hover,
+.ew-ci-phases button:hover {
+  background: #2b465d;
+}
+.ew-ci-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(98px, 1fr));
+  gap: 9px 14px;
+  margin: 0;
+}
+.ew-ci-metrics dt {
+  color: #9db6c9;
+  font-size: 10px;
+}
+.ew-ci-metrics dd {
+  color: #a8c1d4;
+  font-size: 11px;
+  margin: 1px 0 0;
+}
+.ew-ci-metrics b {
+  font-weight: 500;
+  color: #f3f7fc;
+  font-size: 16px;
+}
+.ew-ci-links {
+  margin-top: 6px;
+  row-gap: 2px;
+}
+.ew-ci-links span {
+  margin-left: auto;
+  color: #91aabd;
+  font-size: 10px;
+}
+@container (max-width:620px) {
+  .ew-ci {
+    padding-inline: 12px;
+  }
+  .ew-ci-order {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 6px;
+  }
+  .ew-ci-buttons {
+    grid-column: 1/-1;
+    grid-row: 2;
+  }
+  .ew-ci-buttons button {
+    min-width: 33px;
+    height: 32px;
+  }
+  .ew-ci-links span {
+    margin-left: 0;
+  }
+}
+@container (max-width:448px) {
+  .ew-ci-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .ew-ci-phases button {
+    font-size: 10px;
+  }
+}
+@container (max-width:344px) {
+  .ew-ci-phases button {
+    font-size: 9px;
+    letter-spacing: -0.02em;
+  }
+}
+@container (max-width:620px) {
+  .ew-ci-buttons:has(:nth-child(18)) {
+    display: grid;
+    grid-template-columns: repeat(9, 1fr);
+  }
+}
+@container (max-width:356px) {
+  .ew-ci-buttons:has(:nth-child(18)) {
+    grid-template-columns: repeat(6, 1fr);
+  }
+}

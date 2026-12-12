@@ -504,3 +504,19 @@
   color:#d9e8f2;
   text-shadow:0 1px 4px #000
 }
+.ew-tools {display:flex;flex-wrap:wrap;gap:6px; padding:10px 18px;background:#0e1925;border-bottom:1px solid #263849}
+.ew-tools span {font-size:10px;color:#9eb8cb;align-self:center}
+.ew-window {display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+.ew-leaders {position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.engine-workspace.ew-present {container-type:normal;overflow:visible}
+.ew-present .ew-stage, .ew-stage:fullscreen {position:fixed;inset:0;z-index:3000;width:100%;height:100dvh;max-height:none;border:0}
+.ew-presentation-name {pointer-events:none;position:absolute;bottom:4%;left:5%;right:5%;color:#dfe7ed;font-weight:500;letter-spacing:.05em;text-align:center;text-shadow:0 1px 5px #000}
+@container (max-width:560px){
+  .ew-tools {padding-inline:10px}
+  .ew-window {flex-direction:column}
+}
+@container (max-width:420px){
+  .ew-toolbar {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .ew-toolbar .ew-button:last-child {grid-column:auto}
+  .ew-toolbar select {min-width:0}
+}
