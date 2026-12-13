@@ -89,3 +89,38 @@ for(const preset of cars){
 }
 console.log('Piston car presets tested',count,'of',cars.length);
 assert.equal(count,cars.length);
+
+// Compare mono exhaust harmonics at the same 3000 rpm, throttle and load.
+// Ratios resist simple volume changes and include the new layout cases.
+function orders(name,overrides={}){
+  const config={...m.configForPreset(cars.find(p=>p.name===name)),...overrides};
+  const components=acousticProfileFor(config);
+  const model=new EngineAcousticModel(48000);
+  model.update({components,active:true,rpm:3000,throttle:.86,load:.79,mapKpa:95});
+  const out=Array.from({length:4},()=>new Float32Array(28800));
+  model.render(out);
+  return order=>{
+    let re=0,im=0;
+    for(let i=19200;i<28800;i++){
+      const phase=i*order*100*Math.PI/48000;
+      const sample=(out[0][i]+out[3][i])*.5;
+      re+=sample*Math.cos(phase);
+      im+=sample*Math.sin(phase);
+    }
+    return Math.hypot(re,im);
+  };
+}
+const triple=orders('G16E-GTS'),five=orders('Audi 2.5 TFSI');
+assert.ok(triple(.5)>.2*triple(1.5),'audible three-pulse cycle');
+assert.ok(five(1.5)>.18*five(2.5),'five-cylinder accents survive mono');
+const turbo=orders('B234R'),na=orders('Honda F20C');
+assert.ok(turbo(1)/turbo(6)>2*na(1)/na(6),'turbo four favours the low band');
+const straight=orders('BMW S54B32'),vee=orders('Alfa Busso 3.0');
+assert.ok(vee(1.5)/vee(3)>3*straight(1.5)/straight(3),'the V6 has a stronger alternating beat');
+const boxer=orders('Subaru EJ257'),compact=orders('Subaru EJ257',{engineLayout:'v4'});
+assert.ok(boxer(1)/boxer(4)>1.5*compact(1)/compact(4),'different flat-four and V4 paths with matched hardware');
+const large=orders('Viper V10'),revving=orders('Toyota 1LR-GUE');
+assert.ok(large(2.5)/large(10)>1.5*revving(2.5)/revving(10),'low bank beat on the pushrod ten');
+const twelve=orders('812 Superfast 6.5');
+assert.ok(twelve(6)>2*twelve(3),'full firing order on the naturally aspirated twelve');
+console.log('PASS: layout differences survive mono playback at matched rpm and load.');

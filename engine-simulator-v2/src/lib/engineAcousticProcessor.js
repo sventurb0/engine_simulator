@@ -395,7 +395,7 @@ export class GasExchange {
       this.openOut[i]=curtain(outlet,outCount,bore*(outCount>1?.30:.39));
     }
     this.demand=0;this.filtered=0;
-    this.bladePhase=0;this.rotorHz=0;this.transmission=0;this.weight=0;
+    this.bladePhase=0;this.rotorHz=0;this.transmission=0;this.weight=0;this.radiation=1;
     this.box=0;this.boxSpeed=0;this.airFlow=0;
     this.rush=undefined;this.intakeNoise=0;this.noiseSlow=0;this.wind=0;
     this.twist=0;this.twistRate=0;this.phase=0;
@@ -515,6 +515,9 @@ export class GasExchange {
       this.back[b]=clamp(resistance*speed*Math.abs(speed)/52000+(p.turbo?.38*boost:0),-.12,1.65);
     }
     this.demand=demand;
+    // During overrun the explicit pumping pulse is already in the pressure
+    // path. Fade radiation only, keeping the valve solver and its mass intact.
+    this.radiation=1-cycle.coast;
     this.weight=p.gasWeight*clamp((e.rpm-p.idle-80)/1050,0,1);
     this.transmission+=(clamp((t.driveNm??0)/390,-1,1)-this.transmission)*dt*48;
     this.rotorHz+=((t.shaftRpm??0)/60-this.rotorHz)*dt*50;
@@ -540,7 +543,7 @@ export class GasExchange {
     const weight=this.weight;
     // Blend valve-flow radiation with the short pressure front, including
     // crackles which originate in the exhaust after the valve has closed.
-    return (1-weight)*shaped+weight*smooth*(1+jet*noise*this.p.texture*.44);
+    return (1-weight)*shaped+weight*this.radiation*smooth*(1+jet*noise*this.p.texture*.44);
   }
 
   inletSound(e,cycle,noise,resonance){
@@ -586,6 +589,60 @@ export class GasExchange {
   }
 }
 
+// Artistic emphasis for Gen 3 only. The delay follows the firing interval,
+// not a fixed pitch. Layout, cylinder size and hardware determine the mix.
+// No oscillators, sample playback or changes to the firing clock.
+function exhaustVoicing(p,sr){
+  if(!p.gasFlow)return null;
+  const sport=clamp(.50*p.cam+.28*clamp((p.redline-5000)/4000,0,1)+
+    (p.intake==='itb'?.15:0)+(p.exhaust==='race'?.12:0),0,1);
+  const split=Math.max(...p.runners)/Math.min(...p.runners);
+  const unequal=clamp((split-1.1)/1.1,0,1);
+  // Strengths of successive-pulse contrast, the low exhaust band and
+  // upper harmonics. Samples of a 720-degree pattern accent individual
+  // runner contributions without moving the combustion events.
+  let contrast=0,low=0,edge=0,roll=400,path=.00065,accent=0,groups=1,air=1;
+  switch(p.layout){
+    case 'i3':
+      contrast=.72;low=.26;edge=.18;roll=280;accent=.34;air=.86;break;
+    case 'i4':
+      if(p.turbo){
+        contrast=.44+.32*unequal;low=.50;edge=.14+.24*sport;
+        roll=300;accent=.18+.18*unequal;groups=2;air=.84;
+      }else{
+        contrast=.14+.54*unequal;low=.15-.38*sport;edge=.38+.43*sport;
+        roll=490;accent=.07+.27*unequal;groups=2;
+      }
+      break;
+    case 'i5':
+      contrast=.78;low=.12;edge=.28;roll=440;accent=.31;groups=2;air=.83;break;
+    case 'i6':
+      contrast=-.30;low=.16;edge=.24+.41*sport;roll=540;air=.92;break;
+    case 'v4':
+      contrast=.29;low=-.12;edge=.62;roll=360;path=.00091;accent=.24;break;
+    case 'flat4':
+      contrast=.37+.42*unequal;low=.29;edge=.09;roll=310;
+      path=.00122+.00068*unequal;accent=.11+.22*unequal;groups=2;air=.74;break;
+    case 'v6':
+      // Existing bank and pair accents are retained under this response.
+      contrast=.095;low=.18;edge=.30+.22*sport;roll=440;path=.00122;air=.77;break;
+    case 'v10': {
+      const large=clamp((p.perCylinderL-.51)/.29+(p.valvetrain==='ohv'?.42:0),0,1);
+      contrast=.18+.57*large;low=.56*large-.14;edge=.34+.49*sport-.24*large;
+      roll=590-290*large;path=.00028+.00108*large;air=.89-.18*large;break;
+    }
+    case 'v12':
+      if(p.turbo)return null; // Retain the existing turbo-twelve treatment.
+      contrast=-.36;low=.28-.42*sport;edge=.21+.48*sport;roll=660;
+      path=.00016;air=.79;break;
+    default:return null; // Flat six and V8 already have dedicated responses.
+  }
+  const weights=Float64Array.from({length:p.cylinders},(_,i)=>
+    accent*Math.cos(2*Math.PI*groups*i/p.cylinders));
+  return {contrast,low,edge,path,weights,air,pole:1-Math.exp(-2*Math.PI*roll/sr),
+    body:0,upper:0};
+}
+
 export class EngineAcousticModel {
   constructor(sr=48000){this.sr=sr;this.phase=0;this.slot=0;this.events=0;this.seed=713;this.rpm=900;this.throttle=0;this.load=0;this.active=0;this.fuel=1;this.cut=false;this.target={rpm:900,throttle:0,load:0,active:false};this.configure(acousticProfileFor({engineLayout:'i4'}));this.huntPhase=0;this.drivePhase=0;this.pumpPhase=0;this.injectorEnv=0;this.pumpEnv=0;this.rippleRpm=0;this.lastPulseAmplitude=0;}
   configure(profile){
@@ -609,7 +666,8 @@ export class EngineAcousticModel {
     this.bankBody=Array(profile.bankCount).fill(0);
     this.cylinderTrim=Array.from({length:profile.cylinders},(_,c)=>1+profile.scatter*.6*Math.sin((c+1)*2.3999632297));
     this.bufferSize=Math.max(4096,2**Math.ceil(Math.log2(this.sr*.05)));
-    this.orderLine=profile.gasFlow&&profile.banked?new Float32Array(this.bufferSize):null;
+    this.voicing=exhaustVoicing(profile,this.sr);
+    this.orderLine=profile.gasFlow?new Float32Array(this.bufferSize):null;
     this.cycle=profile.cycleModel?new PressureCycle(profile,this.sr,this.bufferSize):null;
     this.runnerLine=profile.car?new Float32Array(this.bufferSize):null;
     this.delays=profile.runners.map(length=>(length+profile.collector)*this.sr/520);
@@ -651,7 +709,7 @@ export class EngineAcousticModel {
     if(!t.active && this.active<1e-6){outputs.forEach(channel=>channel?.fill(0));return;}
     const smoothing=1-Math.exp(-1/(sr*.035)),fade=1-Math.exp(-1/(sr*.025)),transitionDecay=Math.exp(-1/(sr*.012));
     const speed=520; // assumed mean exhaust acoustic speed, m/s
-    const cycle=this.cycle,gas=cycle?.exchange;
+    const cycle=this.cycle,gas=cycle?.exchange,voice=this.voicing;
     const six=cycle && p.layout==='v6';
     const boxer=gas && p.layout==='flat6';
     const flatEight=gas && p.layout==='v8' && !p.crossplane;
@@ -911,7 +969,8 @@ export class EngineAcousticModel {
         }else if(p.aircraftSource){this.flowNoise[c]+=(flow-this.flowNoise[c])*flowLp;flow=this.flowNoise[c]*3;}
         const pulse=envelope*(1+flow*turbulence*grit)*(flatTwin?1.12:1);
         if(cycle){
-          const primary=cycle.primary(c,gas?gas.exhaust(c,pulse,flow):pulse,this.index,reflections[c]*.5*travel);
+          let primary=cycle.primary(c,gas?gas.exhaust(c,pulse,flow):pulse,this.index,reflections[c]*.5*travel);
+          if(voice)primary*=1+voice.weights[c]*moving*(.35+.65*this.load);
           if(p.banks[c]===0)bank0+=primary;else if(p.banks[c]===2)bank2+=primary;else bank1+=primary;
           continue;
         }
@@ -968,7 +1027,7 @@ export class EngineAcousticModel {
         // Opposite-bank outlets reach the microphone at different times.
         // Use a representative 22 cm offset to retain the bank accents in mono.
         this.farBankLine[this.index]=outputR;
-        const offset=six ? .00122 : boxer ? .00168 : blownTwelve ? .00136 : .00065-.00053*balance;
+        const offset=voice ? voice.path : six ? .00122 : boxer ? .00168 : blownTwelve ? .00136 : .00065-.00053*balance;
         outputR=(.89+.10*balance)*read(this.farBankLine,this.index,sr*offset);
         if(six){
           // Keep the lower bank note through the midrange without a bed of hiss.
@@ -978,7 +1037,24 @@ export class EngineAcousticModel {
           outputR+=.28*this.bankBody[1];
         }
       }
-      if(boxer || flatEight || blownTwelve || balancedEight){
+      if(voice){
+        // At idle the maximum one-event delay fits in the pipe buffer.
+        // Keep inline engines centred and use only the common stereo signal
+        // for banked engines so the effect survives a mono fold-down.
+        const period=sr*120/(p.cylinders*Math.max(600,this.rpm));
+        const mid=p.banked?(outputL+outputR)*.5:outputL;
+        this.orderLine[this.index]=mid;
+        const contrast=mid-read(this.orderLine,this.index,period);
+        const even=mid+read(this.orderLine,this.index,.5*period);
+        voice.body+=(mid-voice.body)*voice.pole;
+        voice.upper+=(even-voice.upper)*voice.pole;
+        const high=clamp(this.rpm/p.redline,0,1);
+        const colour=moving*(.28+.72*this.load)*(1-cycle.coast)*(
+          voice.contrast*contrast+voice.low*voice.body+
+          voice.edge*(.4+.6*high)*(even-voice.upper));
+        outputL+=colour;
+        if(p.banked)outputR+=colour;
+      }else if(boxer || flatEight || blownTwelve || balancedEight){
         // Accentuate orders already present in the exhaust. A one-event
         // difference exposes alternating banks. A half-event sum emphasises
         // even harmonics. Apply the same colour to both sides for mono.
@@ -1078,6 +1154,7 @@ export class EngineAcousticModel {
           intake[i]+=(inlet-.33*intake[i])*gasIntake;
         }
         // Keep the pulse train clear of the common airbox response.
+        if(voice)intake[i]*=1+(voice.air-1)*filling;
         if(boxer)intake[i]*=1-.35*filling;
         if(blownTwelve)intake[i]*=1-.55*filling;
         intake[i]*=intakeLevel;
