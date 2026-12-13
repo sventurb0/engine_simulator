@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
+    "build:standalone": "npm run build && node scripts/standalone.mjs",
     "preview": "vite preview",
     "test:library": "node scripts/check-library.mjs",
     "test:physics": "node scripts/check-physics.mjs",
@@ -13,6 +14,9 @@
     "fit:calibration": "node scripts/fit-calibrations.mjs",
     "test:audio": "node scripts/check-audio.mjs",
     "test:acoustics": "node scripts/check-acoustics.mjs",
+    "test:gas": "node scripts/check-gas.mjs",
+    "fit:recordings": "python3 scripts/reference/fit.py",
+    "test:recordings": "python3 scripts/reference/compare.py",
     "test:planes": "node scripts/check-planes.mjs",
     "test:plane-audio": "node scripts/check-plane-audio.mjs",
     "test:boats": "node scripts/check-boats.mjs",

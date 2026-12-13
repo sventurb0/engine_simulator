@@ -32,3 +32,18 @@ export function angularAccelerationRpmS(netTorqueLbFt: number, inertiaKgM2: numb
 export function throttleAfterStep(current: number, target: number, dt: number) {
   return target+(current-target)*Math.exp(-dt/0.11);
 }
+
+
+export function advanceManifoldKpa(previous: number, target: number, dt: number,
+  plenumL: number, displacementL: number, rpm: number, ve: number) {
+  // Linearised plenum turnover at the current cylinder volume flow.
+  const litresPerSecond = displacementL * rpm / 120 * Math.max(.25, ve);
+  const tau = Math.max(.012, Math.min(.18, plenumL / litresPerSecond));
+  return target + (previous - target) * Math.exp(-dt / tau);
+}
+
+export function overrunCut(previous: boolean, throttle: number, rpm: number, idle: number) {
+  return previous
+    ? throttle <= .065 && rpm >= Math.max(1400, idle + 200)
+    : throttle < .035 && rpm > Math.max(1900, idle + 500);
+}

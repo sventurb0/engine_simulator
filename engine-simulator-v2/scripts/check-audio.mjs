@@ -3,8 +3,8 @@ import fs from 'node:fs';
 import assert from 'node:assert/strict';
 import {OfflineAudioContext,AudioWorkletNode} from 'node-web-audio-api';
 const root=new URL('../',import.meta.url).pathname;
-const out=root+'node_modules/.cache/audio-check.mjs';
-await build({stdin:{contents:`export {useEngineAudio} from './lib/engineAudio.js';export {turboVoice,blowerVoice,releaseVoice,recoverFireTime} from './lib/engineAudioDynamics.js';export {smoothStep} from './lib/engineAudioPrimitives.ts';export {planePresets} from './data/planeEngines.ts';export {boatPresets} from './data/boatEngines.ts';`,resolveDir:root+'src',loader:'js'},bundle:true,platform:'node',format:'esm',outfile:out,alias:{react:root+'scripts/fixtures/audio-react.mjs'}});
+const out=root+`node_modules/.cache/audio-check-${process.pid}.mjs`;
+await build({stdin:{contents:`export {useEngineAudio} from './lib/engineAudio.js';export {releaseOnLift,carVoice,turboVoice,blowerVoice,releaseVoice,recoverFireTime} from './lib/engineAudioDynamics.js';export {smoothStep} from './lib/engineAudioPrimitives.ts';export {planePresets} from './data/planeEngines.ts';export {boatPresets} from './data/boatEngines.ts';`,resolveDir:root+'src',loader:'js'},bundle:true,platform:'node',format:'esm',outfile:out,alias:{react:root+'scripts/fixtures/audio-react.mjs'}});
 const m=await import(out);
 assert.equal(m.smoothStep(.2,.04,.2),1);assert.equal(m.smoothStep(.38,.08,.38),1);assert.ok(Math.abs(m.smoothStep(.12,.04,.2)-.5)<1e-12);
 assert.equal(m.recoverFireTime(1,10),10.005);assert.equal(m.recoverFireTime(10.1,10),10.1);
@@ -31,6 +31,39 @@ for(const key of ['hissGain','whineGain','toneGain']){
  assert.equal(m.turboVoice({...turbo,induction:'na'},turboPoint,1)[key],0,'NA has no turbo');
 }
 assert.ok(m.turboVoice(turbo,{...turboPoint,boostPsi:16},1).frequency>m.turboVoice(turbo,{...turboPoint,boostPsi:4},1).frequency);
+const pressureCar={...turbo,applicationType:'car',audioModel:'acoustic'};
+const spool=m.turboVoice(pressureCar,{...turboPoint,rotor:{rpm:105000}},1);
+assert.ok(spool.hissGain>m.turboVoice(turbo,turboPoint,1).hissGain*3);
+assert.ok(spool.frequency<m.turboVoice(pressureCar,{...turboPoint,rotor:{rpm:135000}},1).frequency);
+assert.ok(spool.toneGain<spool.hissGain*.25);
+const gen3={...pressureCar,audioModel:'gas-v3'};
+const rush=(value,throttle=1)=>m.turboVoice({...gen3,intakeRush:value},
+  {...turboPoint,headPsi:16,rotor:{rpm:105000}},throttle);
+assert.deepEqual(rush(1),spool);
+assert.equal(rush(0).hissGain,0);
+assert.equal(rush(undefined).hissGain,spool.hissGain*.12);
+for(const key of ['frequency','toneGain','whineGain'])assert.equal(rush(0)[key],spool[key]);
+assert.deepEqual(rush(0,0),rush(1,0));
+for(const key of ['hissGain','whineGain','toneGain']){
+ assert.equal(m.turboVoice({...pressureCar,turboLoudness:0},turboPoint,1)[key],0);
+ assert.equal(m.turboVoice(pressureCar,{...turboPoint,boostPsi:0},0)[key],0);
+}
+for(const mode of ['none','recirc','dump']){
+ const cfg={...pressureCar,chargeReleaseMode:mode};
+ assert.equal(m.releaseVoice({...cfg,turboLoudness:0},1).gain,0);
+ assert.ok(m.releaseVoice(cfg,1).gain>m.releaseVoice({...cfg,audioModel:'component-v1'},1).gain);
+}
+const valve={previous:0,peak:0,armed:false};
+const lifts=[0,.6,1,.94,.8,.66,.66,.66,.4,.1,0].map(t=>m.releaseOnLift(valve,t,10,4000));
+assert.equal(lifts.filter(Boolean).length,1,'single release across one closure');
+assert.equal(m.releaseOnLift(valve,1,9,3800),0);
+assert.ok(m.releaseOnLift(valve,.3,7,3800)>0,'reopening arms another lift');
+const normal={rpm:3500,dispL:2,indicatedHp:93,lambda:1,burnEfficiency:1};
+assert.ok(m.carVoice(normal).load>m.carVoice({...normal,indicatedHp:60}).load);
+assert.ok(m.carVoice({...normal,timingRetard:15}).late>0);
+assert.ok(m.carVoice({...normal,lambda:.8}).rich>0);
+assert.equal(m.carVoice({...normal,indicatedHp:0,fuelCut:true}).load,0);
+assert.ok(m.turboVoice(turbo,{...turboPoint,headPsi:10,boostPsi:0},0).hissGain>0,'spindown');
 let refs=[],effects=[],cursor=0,pending=[],intervals=new Map(),timers=[],clock=0,adapter,native;
 function reset(){refs=[];effects=[];cursor=0;pending=[];intervals=new Map();timers=[];clock=0;}
 globalThis.__audioHooks={useRef(value){const i=cursor++;return refs[i]??(refs[i]={current:value});},useEffect(effect,deps){const i=cursor++,old=effects[i];if(!old||deps.some((d,j)=>d!==old.deps[j])){pending.push(()=>{old?.cleanup?.();effects[i]={deps,cleanup:effect()};});}}};

@@ -32,10 +32,34 @@ npm run dev
 
 ## Production build
 
+Run `npm run build:standalone` to also create `dist/Engine-Simulator.html`. Open the downloaded file in Chromium and press Audio to start the worklet.
+
 ```bash
 npm run build
 ```
 
+
+## Gen 3 car audio and road load
+
+Choose **Sound → Try Saab B234R** and turn on **Audio**. For a moving start, select **Drive → Engine load → Gear 4**, expand **Vehicle and rolling start** and press **Rolling start**. Open the throttle, let the turbo spool and lift. Select the header switch to compare with Gen 2 during the same run. Gen 3 is the car default. The selected sound model stays active while browsing car examples. Saved setups use their own audio selection.
+
+To compare engine character, use **Sound → Try 911 GT3**, **Try Ferrari 458** and **Try Mercedes V12**. Set **Hold RPM** at 3,000 in live mode, open the throttle and switch engines. The car renderer colours existing pressure pulses using delays proportional to the firing interval. The flat six favours the alternating banks, flat-plane V8s bring forward the even harmonics, and turbo V12s retain a softer low bank note. Cross-plane V8s blend successive pulses in proportion to the bank balance setting. These differences are deliberately exaggerated for listening, including on mono speakers. They do not change ignition timing or torque.
+
+In **Sound**, Gen 3 **Intake rush** controls the broadband air and loaded compressor hiss. The default is 12% of the original Gen 3 amplitude. At 0% you still hear the runner pulses, resonant airbox, turbo spool and release. Use **Induction loudness** for the entire inlet or **Turbo loudness** for the compressor and bypass.
+
+Gen 3 estimates valve flow in both directions from the pressure differences, valve curtain areas and piston displacement. Each chamber tracks mass, temperature and fresh charge between exhaust opening and intake closing at approximately 12 kHz. Returning waves and collector pressure affect the next flow calculation. Residual charge, combustion scatter and a damped crank mode modify subsequent pulses. The model blends the exhaust flow with the short pressure front under load. **Exhaust flow mix** adjusts this balance. The intake uses the summed inlet flow and a damped resonance with a throttle-dependent frequency. Mechanical sounds include injector and valve impacts, belt motion and a torque-dependent gear tone. The turbo uses simulated rotor speed and air mass flow with an assumed six main blades. These are acoustic approximations. They do not overwrite the dyno torque curve.
+
+The test bench retains roller load and Hold RPM. Neutral uses free engine inertia. The six road gears share a generic gearbox, automatic clutch, tyre radius, drag and rolling resistance. Live road speed sets intercooler airflow. A shift cuts ignition for 135 ms before the clutch takes up. The model omits wheelspin, gradients and stalling. A selected gear and current road speed belong to the session and reset when you load another engine.
+
+Run the following from this directory using the local recordings and dependencies described in the recording checks.
+
+```bash
+npm run test:gas
+npm run test:recordings -- /path/to/clips --model gas-v3
+npm run fit:recordings -- /path/to/clips --output /tmp/candidates.json
+```
+
+The fitting tool compares the relative energies of seven frequency bands over 100 ms frames. It chooses from six settings on the first two thirds of each clip and reports the mean absolute error on the remaining frames. These frames come from the same recording, so they provide only a limited check. The separate recording metric can worsen even if the spectral error falls. Review the candidates by ear before adopting them. The tool leaves engine presets unchanged. In Sound, multiply the reported gasWeight, intakeLoudness or soundTexture by 100 for the corresponding percentage control.
 
 ## Engine library and sidebar
 
@@ -53,7 +77,7 @@ Reference dyno sweeps use fuel-specific target lambda and estimated best-torque 
 
 Live motion integrates signed net shaft/brake torque through estimated inertia at 120 Hz, with elapsed-time accumulation, a 100 ms background-tab catch-up cap, and explicit idle/rev-limit boundaries. Trace labels use simulation time. Roller inertia is a relative control, converted to an estimated engine-referred inertia; it is not a measured roller specification. Brake load is an independent opposing torque.
 
-Limitations: generic VE/efficiency and friction models, empirical boost-vs-RPM scheduling, only coarse compressor-efficiency map samples, no turbine maps, transient manifold filling, turbo shaft inertia, knock, heat soak or full per-engine validation. Power changes from earlier versions reflect removal of artificial torque support, not verification against a factory rating. Most examples still use the generic model; see the calibration evidence below.
+Limitations: generic VE/efficiency and friction models, empirical boost-vs-RPM scheduling, only coarse compressor-efficiency map samples, no turbine maps, resolved rotor inertia, knock, heat soak or full per-engine validation. Power changes from earlier versions reflect removal of artificial torque support, not verification against a factory rating. Most examples still use the generic model; see the calibration evidence below.
 
 Validation: `npm run test:physics` checks SI identities, shaft-energy balance, humidity/temperature/altitude trends, fuel blends, mixture/timing effects, intercooling, blower losses, signed acceleration and all factory dyno rows.
 
@@ -83,6 +107,38 @@ The peak-constraint pass corrects F20C hardware to a plenum intake, discrete VTE
 
 At the reference conditions, all six profiles have both peak magnitudes within 0.5% of published values on the independent RPM grid, and peak locations within 200 rpm. This is a fitting consistency result, not a claim of 0.5% physical accuracy. The 234 other examples remain unverified against measured output. Existing saved setups retain their hardware settings; reselect the factory example to load corrected hardware.
 
+## Live car response and component sound
+
+In **Sound**, pick a car and switch between **Cylinder pressure & exhaust waves**, **Previous component sound** and **Legacy engine voice**. The first two share the current live engine state. The earlier sound option restores the former pulse synthesis. It does not rewind the entire simulator. Aircraft and boats retain their own audio models.
+
+**Induction loudness** changes the inlet pulses and runner resonance independently of the compressor and bypass valve. **Turbo loudness** controls the loaded airflow, shaft tone, coast and lift-off release. Compare the custom Saabish turbo with the B234R on the same microphone. Turbo inline fours retain their idle pulse shape and develop a longer pressure tail under load.
+
+**V8 bank balance** blends the two exhaust paths by changing their relative delay, gain, reflections and texture. Lower values emphasise separated bank pulses. The classic pushrod default is zero. Newer pushrod examples use 56%, overhead-cam cross-plane engines default to 85%, and flat-plane examples use 100%. These are adjustable mix estimates. A V6 uses alternating outlet levels and unequal arrival paths to keep the three-cylinder bank rhythm audible in mono. Neither adjustment changes crank timing, firing order or measured torque.
+
+For a quick test, select the B234R and turn on Audio. In **Drive**, select **Cold engine**, then compare **Warm engine**. Both reset the run. Hold 4,000 rpm, open the throttle, lift and reopen within half a second. Compare that with reopening after a long coast. Watch the shaft, wastegate, charge pipe and manifold. Release Hold RPM and accelerate to try **Simulate upshift**. This approximates a 160 ms spark interruption and a 25% speed drop without simulating a full driveline. Try the same pull with the tunnel, garage, open air and trackside microphones.
+
+The live solver integrates the following at 120 Hz.
+
+- Each parallel turbo has an estimated rotor inertia, compressor load, bearing drag and wastegate response. Estimated exhaust enthalpy limits acceleration towards the calibrated boost target. Delivered pressure falls on a lift while the rotor coasts. Pipe volume, relief and a short flutter envelope affect the transition. The [manifold filling estimate](https://saemobilus.sae.org/papers/modelling-intake-manifold-filling-dynamics-960037) uses plenum volume and cylinder flow. Maps use flow per compressor. Fuel calculations use total airflow.
+- Injected cars have separate thresholds for entering and leaving overrun cut. Stored fuel evaporates from a port film, with no indicated work during fuel cut. Carburettors retain overrun fuel and use an ignition limiter. An injected car can use fuel or ignition limiting.
+- Coolant, oil, cylinder wall, exhaust and intake temperature follow separate thermal time constants. Cold oil raises friction and idle speed. Warm-up affects enrichment, mechanical noise, combustion and acoustic propagation. Reference dyno sweeps bypass live history and retain the steady calibration.
+
+The car worklet builds a 720° pressure curve for each cylinder in 3° increments at each exhaust event. It uses slider-crank volume, polytropic compression and expansion, progressive heat release, charge, mixture, timing and cylinder variation. Removing mean work from the pressure torque keeps the small crank-speed fluctuations separate from the main torque calculation. The exhaust pressure drives delayed primaries, junction scattering, outlet reflections and silencer losses. The intake responds to runner excitation and sudden throttle openings. Block resonance, piston slap and valve impacts continue during motoring.
+
+These are reduced-order estimates. The pressure traces are acoustic inputs, not measured cylinder pressures. The turbo model uses an estimated energy reserve and calibrated target, without measured shaft maps or a full surge solver. Room responses are synthetic. Calibrating one recording does not establish accuracy across the catalogue.
+
+### Recording comparison
+
+Run `npm run test:recordings -- /path/to/clips` with Python 3, NumPy, SciPy, Playwright for Python, its Chromium browser and FFmpeg installed. Set `CHROMIUM` to use another Chromium executable. Supply these full archived recordings locally. All three are [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). No reference audio is embedded in the simulator.
+
+| Local file | Source and artist | Interval | Comparison |
+| --- | --- | --- | --- |
+| s2k.opus | [Honda S2000, Y Racing](https://commons.wikimedia.org/wiki/File:Honda_S2000_-_engine_and_exhaust_sound_(YouTube_aTd8viYxxnU).opus) | 103.80–109.22 s | Firing tone share above 6,360 rpm, excluding shift |
+| z06b.opus | [2011 Corvette Z06, Odonnell Chevy Buick](https://commons.wikimedia.org/wiki/File:Chevrolet_Corvette_Z06_-_engine_and_exhaust_sound_(YouTube_8kg9FOz-zR8).opus) | 32.10–36.30 s | Difference between the 45–1,000 Hz and 1–5 kHz bands |
+| evo.opus | [Evo VI Noise, prone](https://commons.wikimedia.org/wiki/File:Mitsubishi_Lancer_Evolution_VI_-_engine_and_exhaust_sound_(YouTube_p2UANOqploM).opus) | 48.10–53.62 s | Change in 45–6,000 Hz level across lift |
+
+The harness replays estimated firing-frequency traces and inferred pedal events through the production solver and acoustic render method. Chromium mixes the outputs offline using the dyno room microphone. Each case lists the preset, rpm per Hz, interval bounds, lift window, sample times and firing frequencies. Inputs lead the trace by 52 ms to account for smoothing. The analysis uses 160 ms Hann windows at 25 ms intervals. These are regression checks on three tuning clips. Recording gain, modifications, microphone placement, gear and pedal position are uncertain. The modified S2000 is a proxy for the F20C preset.
+
 ## Audio quality pass
 
 The established subtype voices, firing patterns, pulse accents and cinematic V8/V12 cadence are retained. The audio-only smooth-step helper now handles fractional throttle ranges correctly, so idle texture fades out under load. The shared physics calculations are unaffected.
@@ -103,9 +159,9 @@ Cylinder count and crank layout determine four-stroke event cadence and bank rou
 
 Idle lope is an inferred consequence of overlap, resolved idle RPM, throttle, inertia and combustion variation, with bounded cyclic speed variation around the actual RPM. The model does not halve the firing rate to make a V8 sound deeper. Automatic idle-overlap inference accounts for low-lift operation and variable cam phasing; these are assumptions, not OEM cam maps. Explicit overlap overrides the inference. OHV/carb alone never enable heavy lope. Lope fades above idle and under load. Flywheel inertia also participates in the existing Drive acceleration calculation; its default 0.18 kg·m² preserves the prior baseline inertia. Steady dyno ratings are unchanged.
 
-Sound → Acoustic components and assumptions exposes estimated overlap, optional explicit overlap, air cleaner, carb secondaries, cam drive, crossover, catalyst, flywheel inertia, idle trim and exhaust dimensions. The existing Engine tab controls cam aggression, lift, intake/runner construction, injection, crank and valvetrain. New geometry/catalyst/overlap controls affect sound only and do not constitute a new power or gas-flow calculation. Restore inferred dimensions/overlap returns those values to hardware-based estimates. All unmeasured choices are labelled assumptions.
+Sound → Acoustic components and assumptions exposes estimated overlap, optional explicit overlap, air cleaner, carb secondaries, cam drive, crossover, catalyst, flywheel inertia, idle trim and exhaust dimensions. The existing Engine tab controls cam aggression, lift, intake/runner construction, injection, crank and valvetrain. Intake plenum volume also affects transient car response. Exhaust dimensions, catalyst and overlap affect sound only. Restore inferred dimensions/overlap returns those values to hardware-based estimates. All unmeasured choices are labelled assumptions.
 
-The pipe dimensions, 520 m/s exhaust wave speed, cam estimates, reflection/filter coefficients, fuel-cut thresholds and injector levels are inferred acoustic parameters, not measured engineering specifications. The model supports 11 petrol engine layouts; it does not claim a diesel combustion, rotary or detailed ECU model. Four-stroke cadence is explicit, but uneven-fire OEM arrangements and OEM bank numbering remain future measured-hardware inputs. The synthetic stereo room/cabin response is not a measured impulse response. Match listening loudness for A/B comparisons; neither mode is perceptually loudness calibrated. No recording-based accuracy or life-like certification is claimed.
+The pipe dimensions, exhaust wave speed (520 m/s baseline, varying with estimated heat for cars), cam estimates, reflection/filter coefficients, fuel-cut thresholds and injector levels are inferred acoustic parameters, not measured engineering specifications. The model supports 11 petrol engine layouts; it does not claim a diesel combustion, rotary or detailed ECU model. Four-stroke cadence is explicit, but uneven-fire OEM arrangements and OEM bank numbering remain future measured-hardware inputs. The synthetic stereo room/cabin response is not a measured impulse response. Match listening loudness for A/B comparisons; neither mode is perceptually loudness calibrated. No recording-based accuracy or life-like certification is claimed.
 
 `npm run test:acoustics` renders all 240 examples and checks physical event cadence, default selection, component signatures and identical waveforms after renaming. It covers all 11 layouts at 44.1/48/96 kHz, overrun/recovery, bank routing, hardware-dependent layer changes, mild/heavy overlap, flywheel effects on ripple and Drive, sample-block invariance, mode fades and broad B234R/F20C/LS3 pulse/filter reference ranges. It also registers and renders the actual AudioWorklet for every layout using the native offline Web Audio runtime. `npm run test:audio` exercises the selectable legacy graph, blower/valve controls, restart/stall handling and peak headroom. These checks do not replace listening comparisons.
 

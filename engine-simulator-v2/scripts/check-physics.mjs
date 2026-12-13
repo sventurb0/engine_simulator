@@ -38,7 +38,79 @@ assert.ok(m.stepRuntime(loaded,prev,0.15,1/120).rpm<prev.rpm,'brake can slow eng
 assert.ok(m.stepRuntime({...c,dynoBrakeLoad:0}, {...prev,throttle:1},1,1/120).rpm>prev.rpm,'unloaded WOT accelerates');
 // Exponential throttle response is invariant to the chosen step subdivision.
 close(u.throttleAfterStep(u.throttleAfterStep(0,1,0.05),1,0.05),u.throttleAfterStep(0,1,0.1));
+// Hold the same shaft speed to separate the pressure transient from acceleration.
+const turboConfig = {...boost, turboSpoolStartRpm:1700, turboSpoolFullRpm:3200};
+const held = {rpm:4000, throttle:0, afr:13.1, ignitionDeg:24};
+const run = (cfg, initial, pedal, steps) => {
+  let state = initial;
+  for(let i=0;i<steps;i++) state={...m.stepRuntime(cfg,state,pedal,1/120),rpm:held.rpm};
+  return state;
+};
+const early = run(turboConfig,held,1,30);
+const earlyPoint = m.solvePoint(turboConfig,early);
+const instant = m.solvePoint(turboConfig,{...early,charge:undefined});
+assert.ok(earlyPoint.boostPsi>0 && earlyPoint.boostPsi<instant.boostPsi,'stored head delays boost');
+const settled = run(turboConfig,early,1,600);
+const settledPoint = m.solvePoint(turboConfig,settled);
+close(settledPoint.boostPsi,m.solvePoint(turboConfig,{...held,throttle:1}).boostPsi,1e-5);
+const lift = run(turboConfig,settled,0,55);
+const coast = m.solvePoint(turboConfig,lift);
+assert.ok(coast.fuelCut && coast.torqueLbFt<0 && coast.headPsi>0,'rotor coasts during engine braking');
+for(const key of ['fuelFlowKgHr','injectorCc','indicatedHp','boostPsi']) close(coast[key],0);
+assert.ok(m.solvePoint(turboConfig,{...lift,rpm:1600}).fuelCut,'cut persists through dead band');
+assert.ok(!m.solvePoint(turboConfig,{...lift,rpm:1300}).fuelCut,'idle recovery');
+assert.ok(!m.solvePoint({...turboConfig,injectionType:'carb'},lift).fuelCut);
+const reopened = run(turboConfig,lift,1,30);
+assert.ok(m.solvePoint(turboConfig,reopened).boostPsi>earlyPoint.boostPsi,'faster response after brief lift');
+const small={...c,intakePlenumL:.5},large={...c,intakePlenumL:6};
+assert.ok(m.solvePoint(small,run(small,held,1,12)).mapKpa>m.solvePoint(large,run(large,held,1,12)).mapKpa);
+const twins=m.solveDynoPoint({...turboConfig,turboCount:2},4000);
+close(twins.correctedAirLbMin*2,m.solveDynoPoint(turboConfig,4000).correctedAirLbMin);
+console.log('PASS: turbo rise, steady convergence, coast, fuel cut, reopening, plenum and twin flow.');
 let checked=0;
+// Transient systems share the same state in the live solver and the audio controls.
+const dynamicsPath=root+'node_modules/.cache/engine-drive-test.mjs';
+await build({entryPoints:[root+'src/lib/driveDynamics.ts'],bundle:true,platform:'node',format:'esm',outfile:dynamicsPath});
+const d=await import(dynamicsPath);
+fs.unlinkSync(dynamicsPath);
+for(const injectionType of ['carb','port','tbi','direct','dual']){
+ let film=0,injected=0,delivered=0;
+ for(let tick=0;tick<480;tick++){
+  const command=tick<120?.01:0;
+  const flow=d.portFuel({...c,injectionType},film,command,1,1/120);
+  film=flow.film;injected+=command/120;delivered+=flow.supply/120;
+  if(tick===120)assert.ok(flow.supply>0,'film evaporates after closing');
+ }
+ close(injected,delivered+film,1e-10);
+}
+const chilled={...held,heat:d.startingHeat(20,true)};
+const warm=m.solvePoint(c,{...held,heat:d.startingHeat(20)});
+const cold=m.solvePoint(c,chilled);
+assert.ok(cold.cold>warm.cold&&cold.frictionTorqueLbFt>warm.frictionTorqueLbFt);
+const heating=run(c,chilled,.55,1200).heat;
+assert.ok(heating.exhaust>heating.wall&&heating.wall>heating.water&&heating.water>heating.oil&&heating.oil>20);
+assert.ok(earlyPoint.rotor.rpm<settledPoint.rotor.rpm&&settledPoint.rotor.rpm>coast.rotor.rpm&&coast.rotor.rpm>0);
+assert.ok(earlyPoint.rotor.turbineW>0&&settledPoint.rotor.gate>earlyPoint.rotor.gate);
+assert.ok(run({...turboConfig,chargePipeL:1},held,1,25).charge.rotor.pipePsi>run({...turboConfig,chargePipeL:10},held,1,25).charge.rotor.pipePsi);
+const valve=chargeReleaseMode=>run({...turboConfig,chargeReleaseMode,antiSurge:0},settled,0,12).charge.rotor;
+assert.ok(valve('none').flutter>0&&valve('none').release===0);
+assert.ok(valve('recirc').release>0&&valve('recirc').flutter===0);
+for(const limitMode of ['fuel','spark']){
+ const conf={...turboConfig,injectionType:'port',limitMode};
+ const near={...settled,rpm:conf.redline-25};
+ const limited=m.solvePoint(conf,near);
+ assert.ok(limited.limiterActive&&limited.indicatedHp===0);
+ assert.equal(limited.fuelCut,limitMode==='fuel');
+ assert.equal(limited.ignitionCut,limitMode==='spark');
+ const falling=m.stepRuntime(conf,near,1,1/120);
+ assert.ok(falling.rpm<near.rpm);
+ assert.ok(!m.solvePoint(conf,{...falling,rpm:conf.redline-200}).limiterActive);
+}
+let shift={...settled,shift:.16};
+assert.ok(m.solvePoint(turboConfig,shift).ignitionCut);
+for(let i=0;i<20;i++)shift=m.stepRuntime(turboConfig,shift,1,1/120);
+assert.ok(shift.rpm<.85*settled.rpm&&!m.solvePoint(turboConfig,shift).ignitionCut);
+console.log('PASS: film mass conservation, warm-up, rotor dynamics, release, limiter and shift recovery.');
 for(const preset of m.presets.filter(p=>p.group==='factory')){
  const config=m.sanitizeConfig({...m.defaultConfig,...preset.config});
  for(const row of m.buildDynoSweep(config)){

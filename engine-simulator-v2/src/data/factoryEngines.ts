@@ -299,6 +299,9 @@ export function expandFactoryPresets(legacy: EnginePreset[]): EnginePreset[] {
         boostControl:0.25,wastegateBasePsi:8,intercoolerType:aspiration==='na'?'none':'small_fmic',
         blowerType:'roots',scBoostCap:8,
       };
+      // Approximate bank coupling for newer pushrod installations. All other
+      // pushrod configurations default to the original separated exhaust sound.
+      if(layout==='v8' && /^(HEMI [56]|Hellcat |LS[129] |LT[14] )/.test(name)) illustrative.bankBalance=.56;
       const twoValveSohc = /B201|Pinto|L28E|EA827|EV 1.8|B21ET|B230FT/.test(name);
       const classicOhv = /B18B|B20B|C1J/.test(name);
       if (twoValveSohc) { illustrative.valvetrainLayout='sohc'; illustrative.valvesPerCylinder=2; }

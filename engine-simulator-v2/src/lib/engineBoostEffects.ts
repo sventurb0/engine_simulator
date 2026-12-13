@@ -10,9 +10,11 @@ function approach(value: number, target: number, dt: number, tau: number) {
   return value + (target - value) * -Math.expm1(-dt / tau);
 }
 
-// The solver provides a normalised spool envelope, not shaft RPM. Filter
-// only the displayed spin. Loss of drive lets the shaft coast independently.
+// Compress the estimated rotor speed for inspection. Retain the normalised
+// envelope for the other installations without a live rotor state.
 export function turboDisplayRate(previousHz: number, state: VisualState, dt: number) {
+  if(state.rotor && state.running && state.rpm>0)
+    return approach(previousHz,84*unit(state.rotor.rpm/170000),dt,.035);
   const target =
     state.running && state.rpm > 0 && state.firing ? 4 + 80 * unit(state.shaftSignal) * Math.sqrt(unit(state.throttle)) : 0;
   const rate = approach(previousHz, target, dt, target > previousHz ? 0.16 : 0.66);
@@ -50,6 +52,10 @@ export class BoostMotion {
     this.pressure = approach(this.pressure, pressure, dt, 0.17);
     this.throttle = approach(this.throttle, throttle, dt, 0.13);
     this.gate = approach(this.gate, unit((pressure / Math.max(1, limit) - 0.68) / 0.29), dt, 0.09);
+    if(state.rotor && state.running){
+      this.release=state.rotor.release;
+      this.gate=state.rotor.gate;
+    }
     this.vane = approach(this.vane, active ? unit(state.shaftSignal * throttle) : 0, dt, 0.11);
     this.bypass = approach(this.bypass, unit((0.65 - throttle) * 2), dt, 0.12);
     this.heat = approach(this.heat, unit((load - 0.22) / 0.53), dt, active ? 3.1 : 1.7);

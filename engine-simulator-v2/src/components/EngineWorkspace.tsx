@@ -17,7 +17,7 @@ type Props = {
   config: SimConfig;
   rpm: number;
   shaftSignal: number;
-  point?: Pick<VisualState, 'boostPsi' | 'pr' | 'chargeTempC' | 'compressorEff' | 'ignitionDeg'>;
+  point?: Pick<VisualState, 'boostPsi' | 'pr' | 'chargeTempC' | 'compressorEff' | 'ignitionDeg' | 'rotor' | 'fuelCut' | 'ignitionCut'>;
   throttle?: number;
   running: boolean;
   startCommand?: { action: string; serial: number };
@@ -688,7 +688,7 @@ export default function EngineWorkspace({
       }
       if (!visible) return;
       const firing =
-        modelRpm > 0 &&
+        modelRpm > 0 && !state.point?.fuelCut && !state.point?.ignitionCut &&
         !(state.config.engineLayout === 'rotary9' && state.config.rotaryBlip) &&
         (state.config.applicationType !== 'plane' || cycle.firing > 0);
       const advancing = !state.paused && state.running && modelRpm > 0;
@@ -711,6 +711,7 @@ export default function EngineWorkspace({
       visual.running = state.running;
       visual.firing = firing;
       visual.shaftSignal = state.shaftSignal;
+      visual.rotor = state.point?.rotor;
       visual.boostPsi = state.point?.boostPsi ?? 0;
       visual.chargeTempC = state.point?.chargeTempC ?? state.config.ambientTemp;
       visual.pr = state.point?.pr ?? 1;

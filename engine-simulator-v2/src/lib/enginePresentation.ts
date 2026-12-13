@@ -8,6 +8,9 @@ export type VisualState = {
   boostPsi: number;
   chargeTempC: number;
   shaftSignal: number;
+  rotor?: Pick<import('./driveDynamics').Rotor,'rpm'|'gate'|'release'>;
+  fuelCut?: boolean;
+  ignitionCut?: boolean;
   pr: number;
   compressorEff: number;
   ignitionDeg: number;

@@ -2,6 +2,7 @@
 // Inferred dimensions and sound coefficients are acoustic assumptions, not measured specifications.
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 const finite=(value,fallback,a,b)=>Number.isFinite(value)?clamp(value,a,b):fallback;
+export const DEFAULT_INTAKE_RUSH=.12;
 const layouts={single:1,i2:2,flat2:2,radial5:5,radial7:7,radial9:9,radial14:14,radial18:18,rotary9:9,w12:12,i3:3,i4:4,i5:5,i6:6,v4:4,v6:6,flat4:4,flat6:6,v8:8,v10:10,v12:12};
 // Signed events: inlet opening before TDC, inlet closing after BDC,
 // exhaust opening before BDC, exhaust closing after TDC. Lift curve is an
@@ -51,7 +52,19 @@ export function acousticProfileFor(config={}) {
   // Intervals in average event units. Paired opposed cylinders fire together;
   // Kelvin 2-1-0-0 gives 180/540 crank degrees across a four-stroke cycle.
   const eventGaps=marine&&cylinders===2?config.marineFiring==='paired'?[2,0]:!twoStroke&&config.marineFiring==='uneven_twin'?[.5,1.5]:null:null;
-  const profile={car:config.applicationType==='car',marine,twoStroke,eventGaps,hotBulb:marine&&config.marineCombustion==='hot_bulb',
+  const primaryBore=finite(config.primaryBoreMm,clamp(38*Math.sqrt(perCylinder/.5),26,56),22,80);
+  const collectorBore=finite(config.collectorBoreMm,clamp(primaryBore*1.6,42,98),32,125);
+  // Balance is an acoustic estimate of how closely the two bank paths match.
+  // Injected pushrod installations can override the default independently of layout.
+  const bankBalance=config.engineLayout==='v8'
+    ? finite(config.bankBalance,ohv ? 0 : crossplane ? .85 : 1,0,1) : 0;
+  // Retain more of the bank pulse on V6s and unbalanced pushrod V8s.
+  const classic=ohv&&crossplane&&bankBalance<.3;
+  const flowMix=turbo?.68:classic?.28:config.engineLayout==='v6'?.35:.52;
+  const profile={gasFlow:config.applicationType==='car'&&config.audioModel==='gas-v3'&&!rotary,
+    gasWeight:finite(config.gasWeight,flowMix,.25,.85),
+    boreMm:finite(config.bore,86,40,180),bankBalance,castManifold:header==='cast',cycleModel:config.applicationType==='car'&&config.audioModel!=='component-v1',
+    iron:config.blockMaterial==='iron'||(!config.blockMaterial&&ohv),primaryBore,collectorBore,car:config.applicationType==='car',marine,twoStroke,eventGaps,hotBulb:marine&&config.marineCombustion==='hot_bulb',
     wet:marine&&config.marineExhaust!=='dry',submerged:marine&&config.marineOutlet==='submerged',enclosure:marine?finite(config.marineEnclosure,.4,0,1):0,
     plane,rotary,radial,firingPositions,bankCount:config.engineLayout==='w12'?3:2,
     openStubs:plane&&config.planeExhaust!=='collector',sleeve:config.sleeveValves===true,
@@ -78,6 +91,501 @@ export function acousticProfileFor(config={}) {
   return {...profile,id:JSON.stringify(profile)};
 }
 const read=(buffer,index,delay)=>{const pos=(index-delay+buffer.length*2)%buffer.length,a=Math.floor(pos),t=pos-a;return buffer[a]*(1-t)+buffer[(a+1)%buffer.length]*t;};
+// Tabulate the change in cylinder demand over one firing interval. The
+// exhaust pulse starts at exhaust opening. Intake TDC follows by 180 + EO.
+// Summing the cylinders before differentiation preserves phase cancellation.
+function intakeWave(p) {
+  const v=p.valveTiming, tdc=180+(v?.eo??45);
+  const open=tdc-(v?.io??p.overlap*.5), duration=v?.intakeDuration??(215+p.overlap);
+  const size=512, flow=new Float64Array(size), wave=new Float32Array(size+1);
+  for(let j=0;j<size;j++){
+    for(let c=0;c<p.cylinders;c++){
+      const angle=720*(c+j/size)/p.cylinders;
+      const demand=Math.max(0,Math.sin((angle-tdc)*Math.PI/180));
+      flow[j]+=demand*valveLiftAt(angle,open,duration,v?.inletLift??9)/9;
+    }
+  }
+  for(let j=0;j<size;j++){
+    wave[j]=(flow[(j+1)%size]-flow[(j+size-1)%size])*size*p.cylinders/32;
+  }
+  wave[size]=wave[0];
+  return wave;
+}
+
+// Car cylinder and exhaust solver. Keep this module self-contained so the
+// browser and offline AudioWorklets run the same code without a bundler.
+// The 120 Hz shaft solver supplies the mean work. Only the zero-mean part
+// of the gas torque perturbs the acoustic clock, avoiding double counting.
+const cycleBins=240, radPerBin=4*Math.PI/cycleBins;
+export class PressureCycle {
+  constructor(p,sr,size){
+    this.p=p;
+    this.sr=sr;
+    const n=p.cylinders;
+    this.vol=new Float64Array(cycleBins);
+    this.delta=new Float64Array(cycleBins);
+    this.work=Array.from({length:n},()=>new Float32Array(cycleBins));
+    this.pressure=Array.from({length:n},()=>new Float32Array(cycleBins));
+    this.wall=new Float64Array(n).fill(90);
+    this.strength=new Float64Array(n);
+    this.swept=p.perCylinderL*.001;
+    this.exchange=p.gasFlow?new GasExchange(p,sr):null;
+    this.evo=180-(p.valveTiming?.eo??45);
+    this.ivc=540+(p.valveTiming?.ic??45);
+    this.inertia=p.flywheel+.07*p.displacementL;
+    this.lastDrive=0;
+    this.runnerY=0;
+    this.runnerPrev=0;
+    this.pedalMemory=0;
+    this.tipIn=0;
+    this.fluctuation=0;
+    this.rattle=0;
+    this.slap=0;
+    this.intakeSeat=0;
+    this.ring=0;
+    this.prevRing=0;
+    this.flutterPhase=0;
+    this.residue=0;
+    this.reversion=0;
+    this.slope=0;
+    this.meanTorque=0;
+    this.port=new Float64Array(n);
+    this.feedback=new Float64Array(n);
+    this.outbound=Array.from({length:n},()=>new Float32Array(size));
+    this.returning=Array.from({length:n},()=>new Float32Array(size));
+    this.trunk=Array.from({length:p.bankCount},()=>new Float32Array(size));
+    this.tips=Array.from({length:p.bankCount},()=>new Float32Array(size));
+    this.radiated=Array.from({length:p.bankCount},()=>new Float32Array(size));
+    this.low=new Float64Array(p.bankCount);
+    this.wallLoss=new Float64Array(p.bankCount);
+
+    this.constant=1/(p.compression-1);
+    // Normalised slider-crank volume, estimated rod/crank ratio of 3.5.
+    for(let i=0;i<cycleBins;i++){
+      const a=i*radPerBin;
+      this.vol[i]=this.constant+.5*(1-Math.cos(a)+3.5-Math.sqrt(12.25-Math.sin(a)**2));
+    }
+    for(let i=0;i<cycleBins;i++){
+      this.delta[i]=this.vol[(i+1)%cycleBins]-this.vol[i];
+    }
+    this.impedance=(p.collectorBore/p.primaryBore)**2;
+
+    this.cutoff=1-Math.exp(-2*Math.PI*(p.turbo?1800:3700)/sr);
+    this.tau=Math.exp(-1/(sr*.002));
+    this.pistonTau=Math.exp(-1/(sr*.0013));
+    this.tone=Math.exp(-1/(sr*.0028));
+    this.resonance=2*this.tone*Math.cos(2*Math.PI*(p.iron?1320:1980)/sr/Math.sqrt(clamp(p.perCylinderL/.55,.5,2)));
+    this.travel=1;
+    this.portSlope=1-Math.exp(-2*Math.PI*560/sr);
+    this.coast=0;
+    this.gas=420;
+    this.step=0;
+    this.cold=0;
+    this.returnGain=.35;
+    this.rpmRipple=0;
+
+  }
+
+  // Firing TDC = 0°. Integrate polytropic compression and expansion with
+  // incremental heat release. A fresh curve is calculated at each event.
+  fire(c,e,lit,variation){
+    const p=this.p,t=e.target;
+    const load=e.load;
+    const pressure=this.pressure[c],work=this.work[c];
+    const wall=this.wall[c]+=((t.wallC??100)-this.wall[c])*.12;
+    const gas=this.exchange;
+    if(gas)variation*=gas.charge(c,this,e);
+    const advance=finite(t.ignitionDeg,22,-10,55)+(gas?gas.sparkOffset[c]:0);
+    const duration=clamp(38+e.rpm*.0026+15*(1-load)+16*(1-e.burn)+9*this.cold+
+      9*Math.abs((t.lambda??1)-.92)+e.noise()*p.texture*6+(gas?gas.burnTime[c]:0),32,99);
+    const spark=720-advance+4+4*(1-load)+this.cold*3;
+    const inlet=finite(t.mapKpa,26+load*80,12,450)*1000;
+    const filling=clamp(variation,.44,1.55)*clamp(1+(100-wall)*.0005,.9,1.08);
+    const back=gas ? finite(t.ambientKpa,101.325,25,130)*1000*(1+gas.back[p.banks[c]])
+      : 101325*(1+(p.turbo?.44:.1)*load);
+    const heat=lit*inlet*filling*(21+6*e.burn)*(1-.16*e.late);
+    const gasRatio=1.32;
+    let pr=inlet*filling, burned=0, sum=0;
+    // Start at intake BDC. Wrap once through compression, fire, exhaust and inlet.
+    for(let j=180;j<420;j++){
+      const i=j%cycleBins, angle=j*3;
+      if(angle<=this.ivc)pr=inlet*filling;
+      else if(angle<720+this.evo){
+        const expansion=this.vol[i===0?cycleBins-1:i-1]/this.vol[i];
+        pr*=expansion**gasRatio;
+        if(angle>spark && burned<1){
+          const x=(angle-spark)/duration;
+          const fraction=x>=1?1:1-Math.exp(-6.9*x*x*x);
+          pr+=(gasRatio-1)*heat*(fraction-burned)/this.vol[i];
+          burned=fraction;
+        }
+      }else if(angle<1080){
+        if(angle<723+this.evo){
+          this.strength[c]=Math.sqrt(clamp((pr-back)/340000,0,3));
+          if(gas)gas.open(c,pr,this,e,lit);
+        }
+        pr+=(back-pr)*.24;
+      }else pr=inlet;
+      pressure[i]=pr;
+      work[i]=(pr-101325)*this.swept*this.delta[i]/radPerBin;
+      sum+=work[i];
+    }
+    for(let i=0;i<cycleBins;i++)work[i]-=sum/cycleBins;
+    this.rattle+=lit*load*(.4+.6*e.burn)/Math.sqrt(p.cylinders);
+    this.slap+=(.23+.52*load+.85*this.cold)/Math.sqrt(p.cylinders);
+    return .57+.57*this.strength[c];
+  }
+
+  advance(e){
+    const p=this.p,sr=this.sr,t=e.target;
+    // A quick throttle opening excites the inlet while the plenum fills.
+    // A gradual change or a steady pedal leaves only the normal runner note.
+    this.pedalMemory+=(e.throttle-this.pedalMemory)/(sr*.125);
+    this.tipIn=clamp(2.5*(e.throttle-this.pedalMemory)-.055,0,1);
+    this.cold+=((t.cold??0)-this.cold)/(sr*.1);
+    this.gas+=((t.exhaustC??(300+470*e.load))-this.gas)/(sr*.14);
+    this.coast+=((e.cut?1:0)-this.coast)/(sr*.035);
+    this.residue+=((t.residual??0)-this.residue)/(sr*.046);
+    this.reversion+=((t.gate??0)-this.reversion)/(sr*.04);
+    this.flutterPhase=(this.flutterPhase+(12+11*(t.flutter??0))/sr)%1;
+    // Torque integration at a fixed decimation for the audio thread.
+    if((this.step++ & 3)!==0)return;
+    this.travel=520/Math.sqrt(1.34*287*(273.15+clamp(this.gas,0,1150)));
+    const n=p.cylinders;
+    const origin=(e.slot+e.phase-1)*cycleBins/n+this.evo/3+cycleBins;
+    let torque=0;
+    for(let c=0;c<n;c++){
+      const ph=(origin-c*cycleBins/n+cycleBins)%cycleBins;
+      const i=Math.floor(ph), w=this.work[c];
+      torque+=w[i]+(w[(i+1)%cycleBins]-w[i])*(ph-i);
+    }
+    // Remove slow drift from consecutive unequal firings and stabilise at idle.
+    this.meanTorque+=(torque-this.meanTorque)*Math.min(1,4/(sr*.06));
+    this.fluctuation=clamp(this.fluctuation+(torque-this.meanTorque)*4/sr*30/Math.PI/this.inertia-
+      this.fluctuation*4/(sr*.045),-e.rpm*.055,e.rpm*.055);
+    this.rpmRipple=this.fluctuation;
+    this.slope+=(this.fluctuation-this.slope)*4/(sr*.12);
+  }
+
+  // Characteristic admittance is proportional to area. Scatter the incoming
+  // waves into each primary and the collector, including the delayed return
+  // from the open end. All returning paths have less than unity gain.
+  primary(c,source,index,delay){
+    const reflected=read(this.returning[c],index,delay);
+    this.feedback[c]+=(reflected-this.feedback[c])*this.cutoff;
+    const pressure=source+this.feedback[c]*this.returnGain;
+    const saturated=pressure/(1+.20*Math.abs(pressure));
+    this.outbound[c][index]=saturated;
+    return this.port[c]=read(this.outbound[c],index,delay);
+  }
+
+  junction(b,incoming,index,travel){
+    const p=this.p;
+    const count=p.banked?p.cylinders/p.bankCount:p.cylinders;
+    const back=read(this.tips[b],index,(p.collector+2*p.tailpipe)*this.sr/520*travel);
+    const scatter=2*(incoming+this.impedance*back)/(count+this.impedance);
+    for(let c=0;c<p.cylinders;c++){
+      if(p.banks[c]===b)this.returning[c][index]=scatter-this.port[c];
+    }
+    this.trunk[b][index]=(scatter-back)*.5*(count+this.impedance);
+    const atCollector=read(this.trunk[b],index,(p.collector+b*.16)*this.sr/520*travel);
+    this.wallLoss[b]+=(atCollector-this.wallLoss[b])*this.cutoff;
+    const open=p.catalyst==='none'?.29:.19;
+    this.tips[b][index]=-open*this.wallLoss[b]*2/(count+this.impedance)/(1+p.silencerCount*.4);
+    // Radiation emphasises the leading edge, with extra turbine attenuation.
+    this.low[b]+=(atCollector-this.low[b])*this.portSlope;
+    // Include re-radiation from the outlet after one extra pipe round trip.
+    // Open end and high-to-low area step set the sign of the pressure return.
+    const emitted=atCollector+(.6+.48*p.cam)*(atCollector-this.low[b]);
+    const line=this.radiated[b];
+    const delay=2*p.tailpipe*this.sr/520*travel;
+    const returning=read(line,index,delay);
+    const reflection=(p.turbo ? -.24 : p.layout==='v6' ? .14 : p.banked ? .44-.29*p.bankBalance : .09)/(1+p.silencerCount*.45);
+    line[index]=emitted-reflection*returning;
+    return line[index];
+  }
+
+  mechanical(e,air){
+    const p=this.p;
+    this.rattle*=this.tau;
+    this.slap*=this.pistonTau;
+    this.intakeSeat*=this.tau;
+    const impact=(this.rattle+.55*this.slap+.4*this.intakeSeat)*air;
+    const y=(1-this.tone**2)*impact+this.resonance*this.ring-this.tone**2*this.prevRing;
+    this.prevRing=this.ring;
+    this.ring=y;
+    const chain=p.camDrive.includes('chain')?.0034:p.camDrive==='gear'?.002:.0003;
+    return (.5+p.texture)*(.048*impact+.072*y+chain*air*(1+.6*this.cold)*(.35+e.rpm/p.redline));
+  }
+}
+
+// Gen 3 is a reduced-order gas exchange model. Between exhaust opening and
+// intake closing each chamber is a variable-volume reservoir. The closed
+// part of the cycle comes from PressureCycle. Units are kg, m³, K, Pa and s.
+// Reuse the existing waveguides and their pressure returns at the valves.
+const gasR=287;
+const gamma=1.34;
+const sonicRatio=(2/(gamma+1))**(gamma/(gamma-1));
+function nozzleRatio(r){
+  r=Math.max(sonicRatio,r);
+  return Math.sqrt(Math.max(0,2*gamma/(gamma-1)*(r**(2/gamma)-r**((gamma+1)/gamma))));
+}
+// Isentropic orifice mass flux factor. Tabulation avoids per-sample powers.
+const nozzle=Float32Array.from({length:1025},(_,i)=>nozzleRatio(i/1024));
+function portFlux(up,down,k){
+  const x=clamp(down/up,0,1)*1024;
+  const j=Math.min(1023,Math.floor(x));
+  return up*(nozzle[j]+(nozzle[j+1]-nozzle[j])*(x-j))/Math.sqrt(gasR*k);
+}
+const tableAt=(a,x)=>{
+  const i=Math.floor(x);
+  return a[i]+(a[i+1]-a[i])*(x-i);
+};
+
+export class GasExchange {
+  constructor(p,sr){
+    this.p=p;
+    this.sr=sr;
+    this.stride=Math.max(1,Math.round(sr/12000));
+    this.dt=this.stride/sr;
+    this.tick=0;
+    const n=p.cylinders;
+    this.outlet=new Float64Array(n);
+
+    this.mass=new Float64Array(n);
+    this.temperature=new Float64Array(n);
+    this.volume=new Float64Array(n);
+    this.age=new Float64Array(n).fill(800);
+    this.residual=new Float64Array(n).fill(.06);
+    this.exhausted=new Float64Array(n);
+    this.fresh=new Float64Array(n);
+    this.reversed=new Float64Array(n);
+    this.scavenge=new Float64Array(n);
+    this.mixture=new Float64Array(n);
+    this.sparkOffset=new Float64Array(n);
+    this.burnTime=new Float64Array(n);
+    this.seal=Float64Array.from({length:n},(_,j)=>Math.sin((j+1)*2.4)*.012*p.texture);
+    this.jitter=new Float64Array(n);
+    this.source=new Float64Array(n);
+    this.smoothed=new Float64Array(n);
+    this.gasVelocity=new Float64Array(n);
+    this.back=new Float64Array(p.bankCount);
+    this.pipeFlow=new Float64Array(p.bankCount);
+    this.net=new Float64Array(p.bankCount);
+    this.pressure=new Float64Array(n);
+    this.section=Math.PI*(p.primaryBore*.0005)**2;
+    const v=p.valveTiming;
+    this.evo=180-(v?.eo??45);
+    this.evc=360+(v?.ec??p.overlap*.5);
+    this.ivo=360-(v?.io??p.overlap*.5);
+    this.ivc=540+(v?.ic??45);
+    this.swept=p.perCylinderL*.001;
+    const bore=p.boreMm*.001;
+    const inCount=Math.ceil(p.valves/2),outCount=Math.max(1,p.valves-inCount);
+    const curtain=(lift,count,diameter)=>.68*count*Math.PI*diameter*Math.min(lift*.001,diameter*.22);
+    this.openIn=new Float64Array(722);
+    this.openOut=new Float64Array(722);
+    this.vol=new Float64Array(722);
+    for(let i=0;i<722;i++){
+      const angle=i*Math.PI/180;
+      this.vol[i]=this.swept*(1/(p.compression-1)+.5*(1-Math.cos(angle)+3.5-Math.sqrt(12.25-Math.sin(angle)**2)));
+      const inlet=valveLiftAt(i,this.ivo,this.ivc-this.ivo,v?.inletLift??(7+4*p.cam));
+      const outlet=valveLiftAt(i,this.evo,this.evc-this.evo,v?.exhaustLift??(6.6+4*p.cam));
+      this.openIn[i]=curtain(inlet,inCount,bore*(inCount>1?.36:.46));
+      this.openOut[i]=curtain(outlet,outCount,bore*(outCount>1?.30:.39));
+    }
+    this.demand=0;this.filtered=0;
+    this.bladePhase=0;this.rotorHz=0;this.transmission=0;this.weight=0;
+    this.box=0;this.boxSpeed=0;this.airFlow=0;
+    this.rush=undefined;this.intakeNoise=0;this.noiseSlow=0;this.wind=0;
+    this.twist=0;this.twistRate=0;this.phase=0;
+    this.injector=0;this.tappet=0;this.caseA=0;this.caseB=0;
+    this.rpmDelta=0;
+    this.pipeTau=1-Math.exp(-this.dt/.003);
+    this.sourceTau=1-Math.exp(-1/(sr*.00019));
+    this.injectorDecay=Math.exp(-1/(sr*.0011));
+    this.tappetDecay=Math.exp(-1/(sr*.0019));
+    this.shellDecay=Math.exp(-1/(sr*.004));
+    this.shellTune=2*this.shellDecay*Math.cos(2*Math.PI*(p.iron?495:720)/sr/Math.sqrt(clamp(p.perCylinderL/.55,.55,1.8)));
+    this.seed=18473;
+  }
+  noise(){this.seed=(Math.imul(this.seed,1664525)+1013904223)>>>0;return this.seed/2147483648-1;}
+
+  // Update persistent cylinder differences only once per power cycle.
+  charge(c,cycle,e){
+    const p=this.p;
+    const fraction=this.residual[c];
+    const instability=p.texture*(.45+.55*(1-e.load)+.48*cycle.cold);
+    const trim=this.mixture[c]=.64*this.mixture[c]+.36*this.noise();
+    this.sparkOffset[c]=instability*(2.2*trim+1.1*this.noise())-5*(fraction-.06);
+    this.burnTime[c]=instability*(5*trim+2.8*this.noise())+27*(fraction-.06);
+    this.jitter[c]=instability*(.13*trim+.06*this.noise());
+    return clamp((1+this.seal[c])*(1+this.jitter[c]-.54*(fraction-.06)+.06*this.scavenge[c]),.7,1.24);
+  }
+
+  open(c,pr,cycle,e,lit){
+    this.age[c]=this.evo;this.outlet[c]=0;
+    this.temperature[c]=clamp(340+cycle.gas+lit*(105+150*e.load),310,1550);
+    const vol=this.volume[c]=tableAt(this.vol,this.evo);
+    this.mass[c]=pr*vol/(gasR*this.temperature[c]);
+    this.exhausted[c]=0;this.reversed[c]=0;this.fresh[c]=0;this.scavenge[c]=0;
+    this.tappet+=.62;
+  }
+
+  integrate(cycle,e){
+    const p=this.p,t=e.target,dt=this.dt;
+    const step=6*e.rpm*dt;
+    const ambient=finite(t.ambientKpa,101.325,25,130)*1000;
+    const manifold=finite(t.mapKpa,26+e.load*80,12,450)*1000;
+    const kelvin=finite(t.chargeTempC,30,-50,280)+273.15;
+    const boost=Math.max(0,manifold/ambient-1);
+    let demand=0;
+    this.net.fill(0);
+    for(let i=0;i<p.cylinders;i++){
+      const angle=this.age[i];
+      const end=this.ivc-e.vtc;
+      if(angle>=end){
+        this.source[i]=0;this.gasVelocity[i]=0;
+        continue;
+      }
+      const bank=p.banks[i];
+      const a=Math.min(end,angle+step),mid=(a+angle)*.5;
+      const volume=tableAt(this.vol,a);
+      // Advect the trapped mass into the next piston volume before evaluating
+      // both valves. Small-step volume change uses the linearised adiabatic law.
+      const k=clamp(this.temperature[i]*(1+.34*(this.volume[i]/volume-1)),230,1800);
+      const mass=this.mass[i],pr=mass*gasR*k/volume;
+      const back=ambient*clamp(1+this.back[bank]+.26*cycle.feedback[i],.64,3.4);
+      const exhaust=tableAt(this.openOut,mid);
+      const intake=tableAt(this.openIn,mid+e.vtc);
+      let out=0,flow=0;
+      if(exhaust>0){
+        const up=pr>back;
+        const rate=up?portFlux(pr,back,k):-portFlux(back,pr,cycle.gas+273.15);
+        // Limit transfer to the mass needed for pressure equalisation at this
+        // step. Otherwise the tiny clearance volume can chatter near TDC.
+        out=Math.sign(rate)*Math.min(Math.abs(rate)*exhaust*dt,
+          Math.abs(pr-back)*volume/(gamma*gasR*(up?k:cycle.gas+273.15)));
+      }
+      if(intake>0){
+        const up=manifold>pr;
+        flow=(up?1:-1)*Math.min((up?portFlux(manifold,pr,kelvin):portFlux(pr,manifold,k))*intake*dt,
+          Math.abs(pr-manifold)*volume/(gamma*gasR*(up?kelvin:k)));
+        if(exhaust>0)this.scavenge[i]+=clamp((out+flow)/mass,-.1,.1);
+      }
+      let lost=Math.max(0,out)+Math.max(0,-flow);
+      if(lost>.94*mass){
+        const share=.94*mass/lost;
+        if(out>0)out*=share;
+        if(flow<0)flow*=share;
+        lost=.94*mass;
+      }
+      const remaining=mass-lost;
+      const reverseMass=Math.max(0,-out),fresh=Math.max(0,flow);
+      const next=remaining+reverseMass+fresh;
+      const heat=(k*remaining+(cycle.gas+273.15)*reverseMass+kelvin*fresh)/next;
+      this.mass[i]=next;
+      this.temperature[i]=clamp(heat*(1-.31*Math.min(.6,lost/mass)),230,1800);
+      this.volume[i]=volume;
+      this.age[i]=a;this.pressure[i]=pr;
+      this.exhausted[i]+=out;this.reversed[i]+=reverseMass;
+      this.fresh[i]=this.fresh[i]*(remaining/mass)+fresh;
+      const kgS=out/dt;
+      this.net[bank]+=kgS;
+      const velocity=clamp(kgS*gasR*k/(Math.max(pr,back)*this.section),-320,520);
+      this.gasVelocity[i]=velocity;
+      // Radiation couples velocity and acceleration. Retain signed backflow.
+      const volumeRate=kgS*Math.sqrt(k/800);
+      const change=volumeRate-this.outlet[i];
+      this.outlet[i]=volumeRate;
+      this.source[i]=clamp((volumeRate+change*.00036/dt)*2.05,-1.5,2);
+      demand+=flow/dt;
+      if(a>=end){
+        this.residual[i]=clamp(1-this.fresh[i]/next,.015,.46);
+        this.scavenge[i]=clamp(this.scavenge[i],-1,1);
+        this.tappet+=.72;
+        if(!e.cut && p.injection!=='carb')this.injector+=1;
+      }
+    }
+    for(let b=0;b<p.bankCount;b++){
+      const f=this.pipeFlow[b]+=(this.net[b]-this.pipeFlow[b])*this.pipeTau;
+      const area=Math.PI*(p.collectorBore*.0005)**2;
+      const resistance=p.turbo?.27+.32*(1-cycle.reversion):.08+.035*p.silencerCount;
+      const speed=f*gasR*(cycle.gas+273)/(ambient*area);
+      this.back[b]=clamp(resistance*speed*Math.abs(speed)/52000+(p.turbo?.38*boost:0),-.12,1.65);
+    }
+    this.demand=demand;
+    this.weight=p.gasWeight*clamp((e.rpm-p.idle-80)/1050,0,1);
+    this.transmission+=(clamp((t.driveNm??0)/390,-1,1)-this.transmission)*dt*48;
+    this.rotorHz+=((t.shaftRpm??0)/60-this.rotorHz)*dt*50;
+    this.airFlow+=(demand-this.airFlow)*Math.min(1,dt/.025);
+    // Damped torsional mode about the flywheel speed. Coupling only affects
+    // instantaneous phase, never the mean torque delivered by the live solver.
+    const freq=2*Math.PI*clamp(78*Math.sqrt(.24/cycle.inertia),32,118);
+    this.twistRate+=dt*((cycle.rpmRipple-this.twist)*freq*freq-1.1*freq*this.twistRate);
+    this.twist+=dt*this.twistRate;
+    this.rpmDelta=clamp((cycle.rpmRipple-this.twist)*.34,-12,12);
+
+  }
+
+  advance(cycle,e){
+    if(this.tick++%this.stride===0)this.integrate(cycle,e);
+    this.phase=(this.phase+e.rpm/(60*this.sr))%1;
+  }
+
+  exhaust(c,shaped,noise){
+    const v=this.gasVelocity[c];
+    const smooth=this.smoothed[c]+=(this.source[c]-this.smoothed[c])*this.sourceTau;
+    const jet=clamp(Math.abs(v)/260,0,1.3);
+    const weight=this.weight;
+    // Blend valve-flow radiation with the short pressure front, including
+    // crackles which originate in the exhaust after the valve has closed.
+    return (1-weight)*shaped+weight*smooth*(1+jet*noise*this.p.texture*.44);
+  }
+
+  inletSound(e,cycle,noise,resonance){
+    const p=this.p,throttle=e.throttle;
+    this.filtered+=(this.demand-this.filtered)*this.sourceTau;
+    const velocity=(this.filtered-this.airFlow)/Math.max(.026,p.perCylinderL*.25);
+    const butterfly=.055+.945*(1-Math.cos(throttle*Math.PI*.5));
+    const individual=p.intake==='itb';
+    const cone=p.airCleaner==='trumpets'?1.45:p.airCleaner==='open_filter'?1.21:.82;
+    const omega=2*Math.PI*resonance/this.sr*Math.sqrt(.32+.68*butterfly);
+    const q=individual?1.5:p.airCleaner==='airbox'?2.9:2.1;
+    this.boxSpeed+=omega*(velocity-this.box-this.boxSpeed/q);
+    this.box+=omega*this.boxSpeed;
+    this.intakeNoise+=(noise-this.intakeNoise)*.32;
+    this.noiseSlow+=(this.intakeNoise-this.noiseSlow)*.045;
+    const air=Math.min(1.6,Math.abs(this.filtered)/(.06+.13*butterfly));
+    this.wind=(this.intakeNoise-this.noiseSlow)*Math.sqrt(air)*(.075+.095*cycle.tipIn)*p.texture;
+    const direct=individual?.092:.05;
+    return cone*throttle*e.active*(direct*velocity+(individual?.009:.024)*this.boxSpeed+this.rush*this.wind);
+  }
+
+  compressor(e){
+    // Six main blades as a proxy. Fade to zero before reaching Nyquist.
+    const frequency=this.rotorHz*6;
+    const cutoff=clamp((.43-frequency/this.sr)*10,0,1);
+    this.bladePhase=(this.bladePhase+frequency/this.sr)%1;
+    const stream=clamp((e.target.airKgS??0)*4,0,1);
+    const level=clamp((e.target.turboLevel??1)*this.rotorHz/2000,0,1.8);
+    return e.active*stream*level*cutoff*(.00077+.0027*this.intakeNoise)*Math.sin(2*Math.PI*this.bladePhase);
+  }
+
+  mechanical(e,noise){
+    const p=this.p;
+    this.tappet*=this.tappetDecay;this.injector*=this.injectorDecay;
+    const shaft=this.phase*2*Math.PI;
+    const belt=(.55+.45*Math.sin(shaft*3))*Math.sin(shaft*12);
+    // Approximate tooth contact driven by clutch torque, including overrun.
+    const mesh=this.transmission*.0016*Math.sin(shaft*23+.36*Math.sin(shaft));
+    const impact=this.tappet*.022+this.injector*(p.injection==='direct'?.023:.008);
+    const shell=(1-this.shellDecay)*impact*noise+this.shellTune*this.caseA-this.shellDecay*this.shellDecay*this.caseB;
+    this.caseB=this.caseA;this.caseA=shell;
+    return (.28+.72*p.texture)*(mesh+impact*noise*.38+shell*.26+.0014*belt*clamp(e.rpm/p.redline,0,1));
+  }
+}
+
 export class EngineAcousticModel {
   constructor(sr=48000){this.sr=sr;this.phase=0;this.slot=0;this.events=0;this.seed=713;this.rpm=900;this.throttle=0;this.load=0;this.active=0;this.fuel=1;this.cut=false;this.target={rpm:900,throttle:0,load:0,active:false};this.configure(acousticProfileFor({engineLayout:'i4'}));this.huntPhase=0;this.drivePhase=0;this.pumpPhase=0;this.injectorEnv=0;this.pumpEnv=0;this.rippleRpm=0;this.lastPulseAmplitude=0;}
   configure(profile){
@@ -92,10 +600,24 @@ export class EngineAcousticModel {
     this.afterDelay=new Float64Array(profile.cylinders);this.afterEnergy=new Float64Array(profile.cylinders);
     this.valveEnvelope=new Float64Array(profile.cylinders);this.valveDelay=new Float64Array(profile.cylinders);
     this.starterClack=0;this.wasStarterEngaged=false;this.compressionEnv=0;this.compressionLow=0;this.pistonPhase=0;this.bankCharge=[0,0,0];this.valveRing1=0;this.valveRing2=0;this.gearNoise=0;this.shaftDrift=0;this.dischargeFlow=0;this.exhaustEnvelope=0;this.marineLow=[0,0];this.waterLow=0;this.hotKnock=0;
+    this.intakeWave=profile.car?intakeWave(profile):null;
+    this.chargePeak=0;this.lastPedal=0;this.liftWindow=0;this.pumping=0;
+    this.seatEnv=0;this.carDrift=0;this.heat=.25;
+    this.burn=1;this.late=0;this.rich=0;
+    if(profile.car){this.cut=false;this.fuel=1;}
     this.lastControlThrottle=0;this.releaseFuel=0;this.afterfireCount=0;
     this.bankBody=Array(profile.bankCount).fill(0);
     this.cylinderTrim=Array.from({length:profile.cylinders},(_,c)=>1+profile.scatter*.6*Math.sin((c+1)*2.3999632297));
     this.bufferSize=Math.max(4096,2**Math.ceil(Math.log2(this.sr*.05)));
+    this.orderLine=profile.gasFlow&&profile.banked?new Float32Array(this.bufferSize):null;
+    this.cycle=profile.cycleModel?new PressureCycle(profile,this.sr,this.bufferSize):null;
+    this.runnerLine=profile.car?new Float32Array(this.bufferSize):null;
+    this.delays=profile.runners.map(length=>(length+profile.collector)*this.sr/520);
+    // A central branch on a cast V6 manifold has a shorter route to the outlet.
+    // Equal-length headers retain their specified lengths.
+    const branches=profile.cycleModel && profile.layout==='v6' && profile.castManifold
+      ? [1.37,1,.61,.61,1,1.37] : null;
+    this.reflections=profile.runners.map((length,i)=>length*2*this.sr/520*(branches?.[i]??1));
     this.lines=Array.from({length:profile.cylinders},()=>new Float32Array(this.bufferSize));
     this.collectors=Array.from({length:profile.bankCount},()=>new Float32Array(this.bufferSize));
     this.farBankLine=new Float32Array(this.bufferSize);
@@ -129,9 +651,35 @@ export class EngineAcousticModel {
     if(!t.active && this.active<1e-6){outputs.forEach(channel=>channel?.fill(0));return;}
     const smoothing=1-Math.exp(-1/(sr*.035)),fade=1-Math.exp(-1/(sr*.025)),transitionDecay=Math.exp(-1/(sr*.012));
     const speed=520; // assumed mean exhaust acoustic speed, m/s
-    const runnerScale=1;
-    const delays=p.runners.map(length=>(length*runnerScale+p.collector)*sr/speed);
-    const reflections=p.runners.map(length=>length*2*sr/speed);
+    const cycle=this.cycle,gas=cycle?.exchange;
+    const six=cycle && p.layout==='v6';
+    const boxer=gas && p.layout==='flat6';
+    const flatEight=gas && p.layout==='v8' && !p.crossplane;
+    const blownTwelve=gas && p.layout==='v12' && p.turbo;
+    const bodyRoll=1-Math.exp(-2*Math.PI*(blownTwelve?360:620)/sr);
+    const four=cycle && p.layout==='i4' && p.turbo;
+    const balance=cycle?p.bankBalance:0;
+    const balancedEight=gas && p.crossplane && balance>0;
+    const gasIntake=p.turbo?1:six?.45:p.crossplane&&p.bankBalance<.3?.35:1;
+    const inductionMix=p.layout==='v8'?clamp(balance*2,0,1):1;
+    // Fade only the two broadband inlet sources. The airbox, runner pulses
+    // and turbo use separate paths, even with the rush completely muted.
+    const rushTarget=finite(t.intakeRush,DEFAULT_INTAKE_RUSH,0,1);
+    if(gas && gas.rush===undefined)gas.rush=rushTarget;
+    const intakeLevel=clamp(t.intakeLevel??1,0,2.2);
+    // A V6 pair of three-cylinder banks radiates an audible half firing order.
+    // Shape the arrival and strength at each outlet, leaving crank timing intact.
+    const bankGrit=six ? .67 : 2.89-1.66*balance;
+    const runnerDecay=Math.exp(-1/(sr*.003));
+    const runnerTune=2*runnerDecay*Math.cos(2*Math.PI*343/(4*(p.intakeRunner+.035)*sr));
+    const inletSeat=((360+(p.valveTiming?.eo??45)+(p.valveTiming?.ic??45))*p.cylinders/720)%1;
+    const runnerEcho=2*p.intakeRunner*sr/343;
+    const seatAngle=(180+(p.valveTiming?.eo??45)+(p.valveTiming?.ec??p.overlap*.5))*p.cylinders/720;
+    const seatPhase=seatAngle%1;
+    const heatFollow=1-Math.exp(-1/(sr*.38)),driftDecay=Math.exp(-1/(sr*.085));
+    const peakDecay=Math.exp(-1/(sr*.16)),pumpRelease=Math.exp(-1/(sr*.004));
+    const carFlowLp=1-Math.exp(-2*Math.PI*(p.turbo?1250:2400)/sr);
+    const {delays,reflections}=this;
     const tailDelay=p.tailpipe*2*sr/speed;
     const restriction=p.exhaust==='restrictive'?.65:p.exhaust==='race'?1.3:p.exhaust==='performance'?1.08:1;
     const catalyst=p.catalyst==='none'?1.15:p.catalyst==='high_flow'?1.06:.95;
@@ -183,10 +731,35 @@ export class EngineAcousticModel {
       this.blipGain+=((p.rotary&&t.rotaryBlip?0:1)-this.blipGain)*fade;
       this.rotorPhase=(this.rotorPhase+this.rpm/60/sr)%1;
       this.active+=((t.active?1:0)-this.active)*fade;
-      if(p.injection==='carb'||p.hotBulb)this.cut=false;
+      if(p.car&&typeof t.fuelCut==='boolean')this.cut=t.fuelCut;
+      else if(p.injection==='carb'||p.hotBulb)this.cut=false;
       else if(this.throttle<.035&&this.rpm>1900)this.cut=true;
       else if(this.throttle>.065||this.rpm<1400)this.cut=false;
       this.fuel+=((this.cut?0:1)-this.fuel)*fade;
+      if(p.car){
+        this.burn+=((t.burn??1)-this.burn)*smoothing;
+        this.late+=((t.late??0)-this.late)*smoothing;
+        this.rich+=((t.rich??0)-this.rich)*smoothing;
+        this.carDrift*=driftDecay;
+        this.heat+=(this.load+.12*this.late-this.heat)*heatFollow;
+        // A fast closure after sustained load leaves a small, finite film.
+        // Follow the smoothed pedal so behaviour is independent of UI cadence.
+        this.chargePeak=Math.max(this.load,this.chargePeak*peakDecay);
+        this.lastPedal=Math.max(this.throttle,this.lastPedal*(1-1/(sr*.38)));
+        if(this.lastPedal-this.throttle>.31&&this.chargePeak>.23&&this.rpm>p.idle*2){
+          const film=p.injection==='carb'?1:p.injection==='direct'?.24:.62;
+          const damping=p.catalyst==='stock'?.5:p.catalyst==='none'?1:.75;
+          this.releaseFuel=film*damping*this.chargePeak*(.55+.65*this.rich+.4*this.late)*p.texture;
+          this.liftWindow=sr*.32;
+          this.lastPedal=this.throttle;
+        }
+        if(this.liftWindow>0)this.liftWindow--;
+        if(this.liftWindow<=0||this.throttle>.55||this.cut||t.firing===0)this.releaseFuel=0;
+        this.releaseFuel*=releaseDecay;
+      }
+      const moving=cycle?clamp((this.rpm-p.idle-110)/1000,0,1):0;
+      const filling=moving*clamp(this.throttle*2.2,0,1);
+      const turbineBody=four?filling*(1-.11*clamp(this.rpm/p.redline,0,1)):0;
       const idleBlend=clamp(1-(this.rpm-p.idle-150)/1200,0,1)*clamp(1-this.throttle/.4,0,1);
       const vtcTarget=p.vtcMode==='on'?p.vtcAdvance:p.vtcMode==='auto'&&this.rpm>=1050&&this.rpm<=5700&&this.load>.5?p.vtcAdvance:0;
       this.vtc+=(vtcTarget-this.vtc)*smoothing;
@@ -200,8 +773,12 @@ export class EngineAcousticModel {
       this.huntPhase=(this.huntPhase+this.rpm/240/sr)%1;
       const hunt=Math.sin(this.huntPhase*2*Math.PI);
       this.rippleRpm=this.rpm*lope*.07*inertiaScale*hunt;
-      const eventRpm=Math.max(0,this.rpm+this.rippleRpm+(p.aircraftSource?this.shaftDrift:0));
+      if(cycle)cycle.advance(this);
+      if(gas)gas.advance(cycle,this);
+      const eventRpm=Math.max(0,this.rpm+(gas?gas.rpmDelta:0)+this.rippleRpm+(cycle?cycle.rpmRipple-cycle.slope:0)+(p.aircraftSource?this.shaftDrift:this.carDrift));
       const step=eventRpm/(p.twoStroke?60:120)*p.cylinders/sr;
+      if(p.car&&((this.phase<=seatPhase&&this.phase+step>seatPhase)||this.phase+step>1+seatPhase))this.seatEnv=1;
+      if(cycle&&((this.phase<=inletSeat&&this.phase+step>inletSeat)||this.phase+step>1+inletSeat))cycle.intakeSeat=1;
       this.phase+=step;
       for(let burst=0;burst<p.cylinders&&this.phase>=(p.eventGaps?.[this.slot]??1);burst++){
         this.phase-=p.eventGaps?.[this.slot]??1;const cylinder=this.slot;
@@ -234,13 +811,53 @@ export class EngineAcousticModel {
         if(p.car){
           const runnerBias=p.runners[cylinder]/p.runners[0]-1;
           const balance=.018*Math.sin((cylinder+1)*2.39996)+.08*runnerBias;
-          variation*=1+balance*p.texture*(1+lope)*(1-.55*this.load);
+          // Cylinder-specific mixture has memory across successive cycles.
+          const memory=this.cylinderMixture[cylinder]=.72*this.cylinderMixture[cylinder]+.28*this.noise();
+          const scatter=p.texture*(.095+.12*idleBlend+.23*(1-this.burn)+.09*this.load);
+          variation*=1+balance*p.texture*(1+lope)*(1-.55*this.load)+memory*scatter;
+          variation*=(.55+.45*this.burn)*(1+.10*this.late);
+          this.carDrift=clamp(this.carDrift+memory*scatter*inertiaScale*(18+65*idleBlend)*this.fuel,-28,28);
+          if(cycle){
+            const imbalance=.16*Math.cos((cylinder+.4)*2.398)+.27*runnerBias;
+            variation*=clamp(1+p.texture*(imbalance+memory*(.34+.26*idleBlend+.32*cycle.cold)),.52,1.46);
+          }
+          if(four){
+            // Successive cylinders see slightly different residual charge. The
+            // low-frequency envelope grows under boost, without shifting pitch.
+            const highFlow=filling*clamp(((t.mapKpa??100)-90)/110,0,1);
+            variation*=1+highFlow*p.texture*(.48*memory+.14*runnerBias);
+          }
+          this.pumping+=1/Math.sqrt(p.cylinders);
+          if(this.releaseFuel>.01&&this.throttle<.36&&this.noise()+1<this.releaseFuel*.76){
+            this.afterDelay[cylinder]=sr*(.009+.009*(1+this.noise()));
+            this.afterEnergy[cylinder]=Math.min(.38,this.releaseFuel*.72);
+            this.releaseFuel*=.32;
+          }
         }
         const volume=clamp(Math.sqrt(p.perCylinderL/.55),.65,1.5)*clamp((p.compression/10)**.25,.85,1.18);
-        const limiter=!p.plane&&!p.marine&&this.rpm>=p.redline-50 && Math.floor(this.events/p.cylinders)%2===0?0:1;
-        const firing=clamp(t.firing??1,0,1);
+        const limiter=cycle&&typeof t.limiterActive==="boolean"?1:!p.plane&&!p.marine&&t.referenceSweep!==true&&this.rpm>=p.redline-50 && Math.floor(this.events/p.cylinders)%2===0?0:1;
+        const firing=t.ignitionCut?0:clamp(t.firing??1,0,1);
         const catches=firing===1?1:(this.noise()+1)/2<firing?(.6+.4*firing):0;
-        const amplitude=catches*(.20+this.load*.80)*this.fuel*variation*volume*limiter*this.blipGain;
+        let amplitude=catches*(.20+this.load*.80)*this.fuel*variation*volume*limiter*this.blipGain;
+        if(cycle){
+          const energy=cycle.fire(cylinder,this,catches*(this.cut?0:this.fuel)*limiter,variation);
+          if(this.cut)amplitude=0;
+          if(cycle.residue>.025 && !this.cut && t.firing!==0 && this.afterDelay[cylinder]<=0 &&
+             this.noise()+1<.26*cycle.residue*p.texture){
+            this.afterDelay[cylinder]=sr*(.021+.01*this.noise());
+            this.afterEnergy[cylinder]=cycle.residue*(p.catalyst==='stock'?.14:.32)*clamp(cycle.gas/540,0,1);
+          }
+          amplitude*=energy;
+          if(six){
+            // Alternating pulses with a small repeatable accent across the three pairs.
+            const pair=cylinder<2 ? 1.37 : cylinder<4 ? .68 : .95;
+            amplitude*=pair*(p.banks[cylinder]===0?1.15:.83);
+          }
+          // A motored engine still moves air. This is a pumping pulse, with
+          // no indicated work, injector event or ignition during a hard cut.
+          if(t.fuelCut===true)amplitude+=cycle.coast*(.16+.23*this.rpm/p.redline)*volume;
+          if(t.ignitionCut)amplitude+=.14*volume;
+        }
         this.lastPulseAmplitude=amplitude;
         if(p.plane)this.compressionEnv+=1/Math.sqrt(p.cylinders);
         if(p.marine){
@@ -249,7 +866,15 @@ export class EngineAcousticModel {
           }
           if(p.hotBulb)this.hotKnock+=amplitude*.7;
         }
-        if(!p.turbo)this.pulseDecay[cylinder]=Math.exp(-1/(sr*p.pulseMs*.001*(1+this.noise()*(p.aircraftSource?.22:.06)*p.texture)));
+        if(p.car){
+          // Bound the pressure tail by exhaust duration as crank speed rises.
+          const valveMs=(p.valveTiming?.exhaustDuration??240)*1000/(6*Math.max(1,this.rpm));
+          const width=Math.min(p.pulseMs*(.88+.22*this.load+.15*this.late),valveMs*.64);
+          const short=cycle?Math.min(1,(.44+.32*(1-this.load))*(1-.25*this.rpm/p.redline)):1;
+          // A turbine spreads the initial blowdown over a longer interval.
+          const release=short+(1-short)*(four ? turbineBody : six ? .38 : 0);
+          this.pulseDecay[cylinder]=Math.exp(-1/(sr*.001*width*release*(1+.11*this.noise()*p.texture)));
+        }else if(!p.turbo)this.pulseDecay[cylinder]=Math.exp(-1/(sr*p.pulseMs*.001*(1+this.noise()*(p.aircraftSource?.22:.06)*p.texture)));
         if((p.aircraftSource||(p.plane&&(t.firing??1)<1))&&!p.twoStroke){
           this.valveDelay[cylinder]=sr*60/Math.max(60,this.rpm)*.65;
           if(p.injection==='carb'&&!(p.rotary&&t.rotaryBlip)&&this.releaseFuel>.04&&this.afterDelay[cylinder]<=0&&this.noise()+1<this.releaseFuel*.28*p.texture){
@@ -257,28 +882,41 @@ export class EngineAcousticModel {
             this.afterEnergy[cylinder]=(.2+.4*this.releaseFuel)*volume*this.fuel;
           }
         }
-        this.injectorEnv+=this.fuel;
+        if(!cycle||!this.cut)this.injectorEnv+=this.fuel;
         this.slow[cylinder]+=amplitude;this.fast[cylinder]+=amplitude;
         this.slot=(this.slot+1)%p.cylinders;this.events++;
       }
+      // Effective gas speed rises gradually with exhaust heat. Fractional
+      // delay reads allow the pipe modes to move without stepped pitch jumps.
+      const travel=cycle?cycle.travel:p.car?520/(460+110*this.heat):1;
+      const front=cycle?Math.exp(-1/(sr*(.000085+.00021*(1-this.load)+
+        (four ? .00037*turbineBody : six ? .00008 : 0)))):p.car?
+        lightFrontDecay+(loadedFrontDecay-lightFrontDecay)*this.load:fastDecay;
+      const grit=cycle ? (p.turbo ? 1.1+.7*cycle.reversion+(four ? .68*filling : 0) : p.banked ? bankGrit : 1.06) : 1;
       let bank0=0,bank1=0,bank2=0,intakeExcitation=0;
       for(let c=0;c<p.cylinders;c++){
-        this.slow[c]*=this.pulseDecay[c]||slowDecay;this.fast[c]*=p.car?lightFrontDecay+(loadedFrontDecay-lightFrontDecay)*this.load:fastDecay;
-        // Exhaust blowdown includes turbulent broadband energy. NA high-speed
-        // pulses should not be identical electronic waveforms; turbine damping
-        // retains the approved turbo combustion character.
-        if(p.aircraftSource&&t.firing!==0&&this.afterDelay[c]>0){
+        this.slow[c]*=this.pulseDecay[c]||slowDecay;this.fast[c]*=front;
+        // The turbine attenuates both the pulse and its turbulent pressure front.
+        if((p.aircraftSource||p.car)&&t.firing!==0&&this.afterDelay[c]>0){
           this.afterDelay[c]--;
           if(this.afterDelay[c]<=0){this.slow[c]+=this.afterEnergy[c];this.fast[c]+=this.afterEnergy[c];this.afterfireCount++;}
         }
         const envelope=this.slow[c]-this.fast[c];
         const upperRange=p.plane?clamp((this.rpm-halfwayRpm)/(p.redline-halfwayRpm),0,1):0;
-        const turbulence=p.turbo?0:(p.aircraftSource?.22+.30*this.load:.025+.045*this.load)*p.texture*(bigProp?1-.72*upperRange:1);
+        const turbulence=p.car?(.05+.21*this.load+.1*this.late)*p.texture*(p.turbo?.78:1):p.turbo?0:(p.aircraftSource?.22+.30*this.load:.025+.045*this.load)*p.texture*(bigProp?1-.72*upperRange:1);
         let flow=turbulence?this.noise():0;
-        if(p.aircraftSource){this.flowNoise[c]+=(flow-this.flowNoise[c])*flowLp;flow=this.flowNoise[c]*3;}
-        const pulse=envelope*(1+flow*turbulence)*(flatTwin?1.12:1);
+        if(p.car){
+          this.flowNoise[c]+=(flow-this.flowNoise[c])*carFlowLp;
+          flow=this.flowNoise[c]*2.6;
+        }else if(p.aircraftSource){this.flowNoise[c]+=(flow-this.flowNoise[c])*flowLp;flow=this.flowNoise[c]*3;}
+        const pulse=envelope*(1+flow*turbulence*grit)*(flatTwin?1.12:1);
+        if(cycle){
+          const primary=cycle.primary(c,gas?gas.exhaust(c,pulse,flow):pulse,this.index,reflections[c]*.5*travel);
+          if(p.banks[c]===0)bank0+=primary;else if(p.banks[c]===2)bank2+=primary;else bank1+=primary;
+          continue;
+        }
         const line=this.lines[c];line[this.index]=pulse;
-        const d=delays[c]+p.banks[c]*.25*sr/speed,r=reflections[c];
+        const d=(delays[c]+p.banks[c]*.25*sr/speed)*travel,r=reflections[c]*travel;
         const stubDelay=p.runners[c]*sr/speed;
         // An open pipe still has a port, an open-end pressure inversion and
         // repeat travel. Removing the collector must not remove the pipe itself.
@@ -290,15 +928,17 @@ export class EngineAcousticModel {
           arriving*=.8+.2*Math.cos(angle);
         }
         if(p.banks[c]===0)bank0+=arriving;else if(p.banks[c]===2)bank2+=arriving;else bank1+=arriving;
+        if(p.car)continue;
         if(p.valveTiming){
           const v=p.valveTiming,crank=((this.events%p.cylinders+this.phase)/p.cylinders*720-c*720/p.cylinders+720)%720;
           const lift=valveLiftAt(crank,360-v.io-this.vtc,v.intakeDuration,v.inletLift)/9;
           intakeExcitation+=lift*(.25+this.load*.75);
         }else intakeExcitation+=this.slow[c];
       }
-            for(let b=0;b<p.bankCount;b++){
-        const direct=b===0?bank0:b===1?bank1:bank2;
-        const echo=p.openStubs?0:read(this.collectors[b],this.index,tailDelay+b*.3*sr/speed);
+      for(let b=0;b<p.bankCount;b++){
+        const rawBank=b===0?bank0:b===1?bank1:bank2;
+        const direct=cycle?cycle.junction(b,rawBank,this.index,travel):rawBank;
+        const echo=cycle||p.openStubs?0:read(this.collectors[b],this.index,(tailDelay+b*.3*sr/speed)*travel);
         this.collectors[b][this.index]=direct+echo*(shortCollector?.07:.23);
         const courierTop=courier?clamp((this.rpm-halfwayRpm)/(p.redline-halfwayRpm),0,1):0;
         let filtered=direct+echo*(shortCollector?.14:.35-.29*courierTop);
@@ -323,6 +963,50 @@ export class EngineAcousticModel {
         outputR=.16*outputR+.28*this.bankBody[1];
         this.bankBody[0]+=(outputL-this.bankBody[0])*bodyLp;
         outputL=.80*outputL+.86*this.bankBody[0];
+      }
+      if(cycle && p.banked){
+        // Opposite-bank outlets reach the microphone at different times.
+        // Use a representative 22 cm offset to retain the bank accents in mono.
+        this.farBankLine[this.index]=outputR;
+        const offset=six ? .00122 : boxer ? .00168 : blownTwelve ? .00136 : .00065-.00053*balance;
+        outputR=(.89+.10*balance)*read(this.farBankLine,this.index,sr*offset);
+        if(six){
+          // Keep the lower bank note through the midrange without a bed of hiss.
+          this.bankBody[0]+=(outputL-this.bankBody[0])*bodyLp;
+          this.bankBody[1]+=(outputR-this.bankBody[1])*bodyLp;
+          outputL+=.58*this.bankBody[0];
+          outputR+=.28*this.bankBody[1];
+        }
+      }
+      if(boxer || flatEight || blownTwelve || balancedEight){
+        // Accentuate orders already present in the exhaust. A one-event
+        // difference exposes alternating banks. A half-event sum emphasises
+        // even harmonics. Apply the same colour to both sides for mono.
+        const period=sr*120/(p.cylinders*Math.max(600,this.rpm));
+        const mid=(outputL+outputR)*.5;
+        this.orderLine[this.index]=mid;
+        const past=read(this.orderLine,this.index,flatEight?.5*period:period);
+        const order=flatEight?mid+past:mid-past;
+        this.bankBody[0]+=(order-this.bankBody[0])*bodyRoll;
+        this.bankBody[1]+=(mid-this.bankBody[1])*bodyRoll;
+        const strength=moving*(.32+.68*this.load);
+        let colour;
+        if(balancedEight){
+          // Balance pipes blend successive pulses on modern cross-plane
+          // systems. A zero balance leaves the classic uneven beat intact.
+          colour=-.62*balance*order;
+        }else if(boxer){
+          // Separated triples retain the low uneven bank note and a dry edge.
+          colour=.68*this.bankBody[0]+.24*order-.28*mid;
+        }else if(flatEight){
+          // A short flat-plane system favours the upper pressure fronts.
+          colour=(.38+.42*clamp(this.rpm/p.redline,0,1))*(order-.65*this.bankBody[0])-.10*mid;
+        }else{
+          // Turbines soften the front, leaving the two six-cylinder groups.
+          colour=1.25*this.bankBody[0]+1.05*this.bankBody[1]-.48*mid;
+        }
+        outputL+=strength*colour;
+        outputR+=strength*colour;
       }
       if(p.aircraftBank){
         // Retain the low exhaust-bank order at actual engine RPM. V12s have
@@ -353,7 +1037,33 @@ export class EngineAcousticModel {
       const cleanerGain=p.airCleaner==='airbox'?.72:p.airCleaner==='trumpets'?1.3:1.1;
       const secondary=p.injection==='carb'&&p.carbSecondary==='progressive'?(.75+.65*clamp((this.throttle-.5)/.4,0,1)):1;
       const intakeGain=p.intake==='itb'?1.25:p.intake==='dualrunner'?(this.rpm>4500?1.12:1):1;
-      const excitation=(this.intakeLow-this.intakeHigh);
+      let excitation=this.intakeLow-this.intakeHigh;
+      if(gas){
+        gas.rush+=(rushTarget-gas.rush)*fade;
+        excitation*=gas.rush;
+      }
+      if(p.car){
+        const pos=((this.phase+this.vtc*p.cylinders/720)%1)*512;
+        const j=Math.floor(pos),wave=this.intakeWave;
+        const demand=wave[j]+(wave[j+1]-wave[j])*(pos-j);
+        const attack=cycle?cycle.tipIn:0;
+        const pressure=demand*(.28+.72*this.load+.40*attack)*Math.min(1,this.rpm/3000);
+        excitation*=1+.85*attack;
+        const reflected=read(this.runnerLine,this.index,runnerEcho);
+        this.runnerLine[this.index]=pressure-.34*reflected;
+        excitation=excitation*(.75+Math.abs(demand)*1.7)+.86*(pressure-.52*reflected);
+        if(cycle && inductionMix){
+          // Let each inlet pressure change excite the quarter-wave runner mode.
+          // The induction note breathes with the valve events and tip-in.
+          const drive=pressure-.64*reflected;
+          const mode=(1-runnerDecay)*(drive-cycle.lastDrive)+runnerTune*cycle.runnerY-
+            runnerDecay*runnerDecay*cycle.runnerPrev;
+          cycle.lastDrive=drive;
+          cycle.runnerPrev=cycle.runnerY;
+          cycle.runnerY=mode;
+          excitation+=filling*inductionMix*((six ? .26 : four ? .21 : .06+balance)*drive+(.47+balance)*mode);
+        }
+      }
       const resonated=(1-resB)*.5*(excitation-this.resonatorX2)+resA*this.resonatorY1-resB*this.resonatorY2;
       this.resonatorX2=this.resonatorX1;this.resonatorX1=excitation;
       this.resonatorY2=this.resonatorY1;this.resonatorY1=resonated;
@@ -361,6 +1071,23 @@ export class EngineAcousticModel {
       const intakeThrottle=bigProp?Math.min(this.throttle,.5):this.throttle;
       const intakeRpmTrim=bigProp?Math.min(1,halfwayRpm/Math.max(1,this.rpm)):1;
       intake[i]=(excitation+resonated*.6)*(p.plane?clamp(t.firing??1,0,1)*clamp(this.rpm/300,0,1):1)*intakeThrottle*intakeRpmTrim*lift*cleanerGain*secondary*intakeGain*this.active*.075;
+      if(cycle){
+        // Keep turbo bypass on the air bus so the induction fader only changes the inlet.
+        if(gas){
+          const inlet=gas.inletSound(this,cycle,air,resonance)*intakeGain*lift;
+          intake[i]+=(inlet-.33*intake[i])*gasIntake;
+        }
+        // Keep the pulse train clear of the common airbox response.
+        if(boxer)intake[i]*=1-.35*filling;
+        if(blownTwelve)intake[i]*=1-.55*filling;
+        intake[i]*=intakeLevel;
+      }
+      let releaseSound=0;
+      if(cycle&&p.turbo){
+        const flutter=(t.flutter??0)*(.5+.5*Math.cos(2*Math.PI*cycle.flutterPhase))**3;
+        const hiss=(t.relief??0)*clamp((t.pipePsi??0)/10,0,1);
+        releaseSound=(gas&&p.turbo?gas.compressor(this):0)+(air-this.mechLow)*(.052*flutter+.048*hiss)*this.active*(t.turboLevel??1);
+      }
       this.mechLow+=(air-this.mechLow)*.08;
       this.injectorEnv*=tickDecay;this.pumpEnv*=pumpDecay;
       this.pumpPhase+=this.rpm/120*3/sr;
@@ -369,7 +1096,7 @@ export class EngineAcousticModel {
       const valveNoise=(air-this.mechLow)*(p.sleeve?.35:1)*(.002+this.rpm/14000*.007)*(p.valvetrain==='ohv'?1.15:1)*(.7+p.texture*.6);
       const injectorTick=air*this.injectorEnv*injectionGain+air*this.pumpEnv*injectionGain*.5;
       let drive=Math.sin(this.drivePhase*2*Math.PI)*(p.camDrive==='gear'?.0035:p.camDrive==='chain'?.0006:p.camDrive==='belt_chain'?.0003:0);
-      let aircraftMechanical=0;
+      let mechanicalDetail=0;
       if(p.aircraftSource||(p.plane&&(t.firing??1)<1)){
         let strikes=0;
         for(let c=0;c<p.cylinders;c++){
@@ -381,10 +1108,23 @@ export class EngineAcousticModel {
         this.valveRing2=this.valveRing1;this.valveRing1=ring;
         this.gearNoise+=(air-this.gearNoise)*gearLp;
         const exposure=p.radial?1.8+.85*aircraftIdle:p.rotary?1.8:p.valvetrain==='ohv'?1.1:.65;
-        aircraftMechanical=(impact*.019+ring*.045)*exposure*(.5+.5*p.texture);
+        mechanicalDetail=(impact*.019+ring*.045)*exposure*(.5+.5*p.texture);
         // A quiet gear mesh with broadband tooth contact, not a pure siren.
         drive=drive*.22+this.gearNoise*(p.camDrive==='gear'?.003:0);
       }
+      if(p.car){
+        this.seatEnv*=valveDecay;
+        this.pumping*=pumpRelease;
+        const impact=this.seatEnv*(air-this.mechLow)*Math.sqrt(p.valves/4);
+        const ring=(1-valveB)*impact+valveA*this.valveRing1-valveB*this.valveRing2;
+        this.valveRing2=this.valveRing1;this.valveRing1=ring;
+        // Mechanical pumping continues through lift-off without firing.
+        this.compressionLow+=(this.pumping-this.compressionLow)*bodyLp;
+        const coast=(this.pumping-this.compressionLow)*(.014+.09*(1-this.fuel));
+        mechanicalDetail=coast+(.009*impact+.028*ring)*(p.valvetrain==='ohv'?1.35:1)*(.5+p.texture);
+      }
+      if(cycle)mechanicalDetail+=cycle.mechanical(this,air);
+      if(gas)mechanicalDetail+=gas.mechanical(this,air);
       const rotating=clamp(this.rpm/120,0,1);
       // Compression strokes and gear teeth follow rotation even without ignition.
       this.pistonPhase=(this.pistonPhase+this.rpm/60/sr)%1;
@@ -397,7 +1137,7 @@ export class EngineAcousticModel {
       this.starterClack*=Math.exp(-1/(sr*.009));
       const clutch=p.plane?this.starterClack*air*.12:0;
       const starter=p.plane?(compression*coldRotation+tooth*(t.starter??0)*.018)*rotating+clutch:0;
-      mechanical[i]=((valveNoise+injectorTick+drive+aircraftMechanical)*rotating+starter)*this.active;
+      mechanical[i]=((valveNoise+injectorTick+drive+mechanicalDetail)*rotating+starter)*this.active;
       if(p.marine){
         // Port-controlled two-strokes have no poppet-valve or cam-drive layer.
         this.hotKnock*=Math.exp(-1/(sr*.009));
@@ -413,7 +1153,7 @@ export class EngineAcousticModel {
         exhaust[i]=this.marineLow[0]*absorption+wash;
         if(right){this.marineLow[1]+=(right[i]-this.marineLow[1])*exhaustCut;right[i]=this.marineLow[1]*absorption+wash;}
       }
-      let propSound=0;
+      let propSound=releaseSound;
       this.propRpm=this.rpm*p.propRatio;this.bladeHz=this.propRpm/60*p.propBlades;
       if(p.propeller){
         this.propPhase=(this.propPhase+this.bladeHz/sr)%1;
