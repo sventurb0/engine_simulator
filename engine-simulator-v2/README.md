@@ -2,16 +2,16 @@
 
 A local Vite + React + TypeScript version of the engine simulator, with automotive, aircraft and marine presets.
 
-## What it includes
+## Workspace
 
-- Dyno graph for horsepower, torque, and boost
-- Diagnostics graph toggle
-- Car engine presets
-- Live throttle mode
-- Dyno sweep mode
-- Procedural audio synthesis
-- Save, export, and copy preset support
-- Dark UI
+- **Dyno** opens with the simulated full-load curve and peak figures. Move the pointer, tap the graph, or use the arrow keys to sample a speed. Shift changes the step to 500 rpm. Home and End move to the limits.
+- **Pin as baseline** keeps a snapshot of the current power curve for this session. Open **Tune** to change hardware or test conditions. The top row compares peak power and the bottom row compares power at the cursor. Outside the shared range, the previous curve has no reading. Clear the baseline to return to the torque overlay.
+- **Run dyno** starts a sweep. Stopping early returns to the full simulated curve and marks the interrupted run. **Diagnostics** supports two channels, with separate left and right scales.
+- **Drive** shows the live trace, throttle, held speed, mixture and ignition. **Inspect 3D** keeps the same model and camera, with dedicated parts, finish, overlays and camera controls. Freezing the model leaves the simulation running.
+- Open the **engine name** to browse cars, boats, planes and saved setups. The speaker toggles sound and its arrow opens sound settings. **Save** manages local presets and JSON transfers.
+- On smaller displays use **Inspect 3D** for the model and **Tune** for the settings sheet. At desktop widths, the tuning panel takes the place of the preview.
+
+After building, run `python scripts/check-workspace.py` with Playwright for Python and Chromium installed to check viewport fit, comparison, inspection and navigation. Set `CHROMIUM_PATH` to use a specific browser executable.
 
 ## Notes
 

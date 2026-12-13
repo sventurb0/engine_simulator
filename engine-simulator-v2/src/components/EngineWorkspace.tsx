@@ -21,7 +21,7 @@ type Props = {
   throttle?: number;
   running: boolean;
   startCommand?: { action: string; serial: number };
-  onToggleRunning: () => void;
+  sweeping: boolean;
 };
 type StoredAppearance = Record<string, AssemblyAppearance>;
 const finishKey = 'apex-engine-finishes-v1';
@@ -114,8 +114,11 @@ export default function EngineWorkspace({
   throttle = 0.25,
   running,
   startCommand,
-  onToggleRunning,
+  sweeping,
 }: Props) {
+  const [tool,setTool]=useState<'Parts'|'Finish'|'Overlays'|'Camera'>('Parts');
+
+  const [detailHost, setDetailHost] = useState<HTMLDivElement | null>(null);
   const inspector = useRef<CylinderInspectorHandle>(null);
   const [cylinder, setCylinder] = useState<number | null>(null);
   const [style, setStyle] = useState<FinishMode>('workshop');
@@ -445,6 +448,10 @@ export default function EngineWorkspace({
       dirty = true;
       renderer.setSize(width, height);
       camera.aspect = width / height;
+      // Preserve orbit, zoom and target when transferring from the square preview
+      // to a wide inspection stage. Adjust the lens, not the stored viewpoint.
+      const framing = Math.min(1.32, Math.max(.68, camera.aspect));
+      camera.fov = THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(18.5)) / framing));
       camera.updateProjectionMatrix();
       if (!hasFramed) frame();
     }
@@ -458,6 +465,7 @@ export default function EngineWorkspace({
     let lastLabels = false,
       lastOverlay = -Infinity;
     let shadowView: AssemblyView | undefined;
+    let framedEngine: string | undefined;
     workspace.current = {
       colour(colour) {
         assembly?.setColour(colour);
@@ -467,6 +475,10 @@ export default function EngineWorkspace({
         // Keep the renderer, controls, camera and crank angle alive while only
         // replacing geometry. Hardware edits must not move the user's viewpoint.
         const nextAssembly = createEngineAssembly(nextConfig, nextAppearance);
+        if (framedEngine !== nextConfig.gameMeta?.name) {
+          framedEngine = nextConfig.gameMeta?.name;
+          hasFramed = false;
+        }
         if (assembly) {
           scene.remove(assembly.root);
           assembly.dispose();
@@ -830,11 +842,14 @@ export default function EngineWorkspace({
     else next.add(id);
     changeVisibility(next);
   }
+  const hasFinish=!plan.radial && config.visualModel?.cooling !== 'air' && config.marineCombustion !== 'hot_bulb';
+  const activeTool=tool==='Finish'&&!hasFinish?'Parts':tool;
   return (
     <section
       className={`engine-workspace${expanded ? ' ew-expanded' : ''}${present ? ' ew-present' : ''}`}
       aria-label="Engine 3D workspace"
     >
+      <div className="ew-main">
       <header className="ew-header">
         <div>
           <div className="ew-eyebrow">ENGINE WORKSPACE</div>
@@ -955,7 +970,7 @@ export default function EngineWorkspace({
           <>
             <div className="ew-rpm">
               <strong ref={rpmDisplay} />
-              <span>ENGINE RPM</span>
+              <span>{sweeping?'SWEEP RPM':'ENGINE RPM'}</span>
               <small>
                 {paused
                   ? 'Model frozen'
@@ -974,13 +989,7 @@ export default function EngineWorkspace({
                 <button onClick={() => setPresent(false)}>Exit</button>
               </div>
             ) : (
-              <div className="ew-camera" role="group" aria-label="Camera views">
-                {(['front', 'side', 'top'] as const).map((v) => (
-                  <button key={v} onClick={() => commands.current.preset?.(v)}>
-                    {v}
-                  </button>
-                ))}
-              </div>
+              null
             )}
             {present ? (
               <div className="ew-presentation-name">{identity}</div>
@@ -996,70 +1005,6 @@ export default function EngineWorkspace({
             ) : (
               <div className="ew-hint">Drag to orbit · Right-drag to move · Scroll / pinch to zoom</div>
             )}
-          </>
-        )}
-      </div>
-      <div className="ew-tools">
-        <button
-          className={button(combustion && canSeeBurn)}
-          aria-pressed={combustion && canSeeBurn}
-          onClick={() => {
-            if (!canSeeBurn) {
-              leaveValves();
-              setMode('cutaway');
-              setInternals(false);
-              setHidden(new Set());
-              setCombustion(true);
-            } else setCombustion((v) => !v);
-          }}
-        >
-          Combustion
-        </button>
-        {config.induction !== 'na' && !plan.rotating && mode !== 'exploded' && !hiddenParts.has('induction') && (
-          <button className={button(flow)} aria-pressed={flow} onClick={() => setFlow((v) => !v)}>
-            Airflow
-          </button>
-        )}
-        {!valveView && (
-          <button className={button(labels)} aria-pressed={labels} onClick={() => setLabels((v) => !v)}>
-            Labels
-          </button>
-        )}
-        <button className={button(orbit)} aria-pressed={orbit} onClick={() => setOrbit((v) => !v)}>
-          Auto orbit
-        </button>
-        {!valveView && (
-          <>
-            <button
-              className={button()}
-              onClick={() => {
-                const b = commands.current.save?.();
-                if (!b) return;
-                setOrbit(false);
-                setBookmark(b);
-                bookmarks.set(identity, b);
-                try {
-                  localStorage.setItem('engine-view-v1:' + identity, JSON.stringify(b));
-                  setSaved('View saved');
-                } catch {
-                  setSaved('Saved for this session');
-                }
-              }}
-            >
-              Save view
-            </button>
-            {bookmark && (
-              <button
-                className={button()}
-                onClick={() => {
-                  commands.current.recall?.(bookmark);
-                  setSaved('View recalled');
-                }}
-              >
-                Recall view
-              </button>
-            )}
-            <span role="status">{saved}</span>
           </>
         )}
       </div>
@@ -1085,9 +1030,6 @@ export default function EngineWorkspace({
             <option value="1">Real time</option>
           </select>
         </label>
-        <button className={button(running)} onClick={onToggleRunning}>
-          {running ? 'Pause simulator' : 'Run simulator'}
-        </button>
       </div>
       <label className="ew-cycle">
         <span>{plan.rotating ? 'Case angle' : 'Crank angle'}</span>
@@ -1108,6 +1050,7 @@ export default function EngineWorkspace({
       </label>
       <CylinderInspector
         ref={inspector}
+        detailHost={detailHost}
         config={config}
         plan={plan}
         selected={cylinder}
@@ -1120,7 +1063,15 @@ export default function EngineWorkspace({
           commands.current.seek?.(angle);
         }}
       />
-      <div className="ew-bottom">
+      </div>
+      <div className="ew-side">
+        <div ref={setDetailHost} className="ew-ci ew-probe" />
+        <div className="modes" aria-label="Model tools">
+          {(['Parts','Finish','Overlays','Camera'] as const).map(name=>
+            name==='Finish'&&!hasFinish?null:<button key={name} aria-pressed={activeTool===name} onClick={()=>setTool(name)}>{name}</button>)}
+        </div>
+        <div className="ew-toolbody" key={activeTool}>
+          {activeTool==='Parts'&&(
         <details className="ew-parts" open>
           <summary>
             Components <span>{plan.parts.length} assemblies</span>
@@ -1172,8 +1123,9 @@ export default function EngineWorkspace({
             </p>
           )}
         </details>
-        {!plan.radial && config.visualModel?.cooling !== 'air' && config.marineCombustion !== 'hot_bulb' && (
-          <details className="ew-finish">
+          )}
+          {activeTool==='Finish'&&(
+          <details className="ew-finish" open>
             <summary>Workshop finish</summary>
             <label>
               Valve cover
@@ -1208,7 +1160,82 @@ export default function EngineWorkspace({
             <p>Finish saved for this engine.</p>
           </details>
         )}
+          {activeTool==='Overlays'&&<>
+            <h3>Model overlays</h3>
+      <div className="ew-tools">
+        <button
+          className={button(combustion && canSeeBurn)}
+          aria-pressed={combustion && canSeeBurn}
+          onClick={() => {
+            if (!canSeeBurn) {
+              leaveValves();
+              setMode('cutaway');
+              setInternals(false);
+              setHidden(new Set());
+              setCombustion(true);
+            } else setCombustion((v) => !v);
+          }}
+        >
+          Combustion
+        </button>
+        {config.induction !== 'na' && !plan.rotating && mode !== 'exploded' && !hiddenParts.has('induction') && (
+          <button className={button(flow)} aria-pressed={flow} onClick={() => setFlow((v) => !v)}>
+            Airflow
+          </button>
+        )}
+        {!valveView && (
+          <button className={button(labels)} aria-pressed={labels} onClick={() => setLabels((v) => !v)}>
+            Labels
+          </button>
+        )}
+            </div>
+            <p>Combustion switches to a cutaway when the chamber is hidden. Airflow is available on assembled boost systems.</p>
+          </>}
+          {activeTool==='Camera'&&<>
+            <h3>Camera views</h3>
+            <div className="ew-tools">
+              {(['front','side','top'] as const).map(v=><button key={v} className={button()} onClick={()=>commands.current.preset?.(v)}>{v}</button>)}
+        <button className={button(orbit)} aria-pressed={orbit} onClick={() => setOrbit((v) => !v)}>
+          Auto orbit
+        </button>
+        {!valveView && (
+          <>
+            <button
+              className={button()}
+              onClick={() => {
+                const b = commands.current.save?.();
+                if (!b) return;
+                setOrbit(false);
+                setBookmark(b);
+                bookmarks.set(identity, b);
+                try {
+                  localStorage.setItem('engine-view-v1:' + identity, JSON.stringify(b));
+                  setSaved('View saved');
+                } catch {
+                  setSaved('Saved for this session');
+                }
+              }}
+            >
+              Save view
+            </button>
+            {bookmark && (
+              <button
+                className={button()}
+                onClick={() => {
+                  commands.current.recall?.(bookmark);
+                  setSaved('View recalled');
+                }}
+              >
+                Recall view
+              </button>
+            )}
+            <span role="status">{saved}</span>
+          </>
+        )}
       </div>
+            <p>Drag to orbit, right-drag to pan and scroll or pinch to zoom.</p>
+          </>}
+          <details className="ew-debug"><summary>Model information</summary>
       <footer className="ew-footer">
         <span>
           {plan.rotating && config.induction !== 'na'
@@ -1220,6 +1247,9 @@ export default function EngineWorkspace({
           {(stats.triangles / 1000).toFixed(1)}k triangles · {stats.calls} draws
         </span>
       </footer>
+          </details>
+        </div>
+      </div>
     </section>
   );
 }

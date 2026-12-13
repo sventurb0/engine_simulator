@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom';
 import { forwardRef, useImperativeHandle, useLayoutEffect, useMemo, useRef } from 'react';
 import type { SimConfig } from '../EngineSimulatorV2';
 import { TAU, type AssemblyPlan } from '../lib/engineAssembly';
@@ -11,6 +12,7 @@ type Props = {
   config: SimConfig;
   plan: AssemblyPlan;
   selected: number | null;
+  detailHost: HTMLElement | null;
   onSelect: (index: number | null) => void;
   onSeek: (angleDegrees: number) => void;
 };
@@ -20,7 +22,7 @@ function setLabel(node: HTMLElement | null, value: string) {
 }
 
 const CylinderInspector = forwardRef<CylinderInspectorHandle, Props>(function CylinderInspector(
-  { config, plan, selected, onSelect, onSeek },
+  { config, plan, selected, detailHost, onSelect, onSeek },
   ref,
 ) {
   const buttons = useRef<(HTMLButtonElement | null)[]>([]);
@@ -92,7 +94,7 @@ const CylinderInspector = forwardRef<CylinderInspectorHandle, Props>(function Cy
     // Switching cylinders on a frozen model must update without another frame.
     const { angle, rpm, firing, advance } = latest.current;
     handle.sample(angle, rpm, firing, advance);
-  }, [handle]);
+  }, [handle, detailHost]);
 
   const seek = (degrees: number) => {
     if (current) onSeek(engineAngleFor(plan, current, degrees));
@@ -125,7 +127,7 @@ const CylinderInspector = forwardRef<CylinderInspectorHandle, Props>(function Cy
           Last ignition
         </small>
       </div>
-      {current && (
+      {current && detailHost && createPortal(
         <div className="ew-ci-detail">
           <div className="ew-ci-heading">
             <strong>Cylinder {current.index + 1}</strong>
@@ -201,7 +203,7 @@ const CylinderInspector = forwardRef<CylinderInspectorHandle, Props>(function Cy
               {timing}
             </span>
           </div>
-        </div>
+        </div>, detailHost
       )}
     </section>
   );

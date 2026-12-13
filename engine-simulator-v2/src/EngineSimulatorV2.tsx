@@ -12,13 +12,13 @@ import { acousticProfileFor, DEFAULT_INTAKE_RUSH } from "./lib/engineAcousticPro
 import { useEngineAudio, createProceduralSampleBuffer } from "./lib/engineAudio.js";
 import { clamp, lerp, smoothStep, engineLayouts } from "./lib/engineAudioPrimitives";
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+
 import { Button } from "@/components/ui/button";
 import { Slider } from "@/components/ui/slider";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Badge } from "@/components/ui/badge";
-import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ReferenceLine } from "recharts";
-import { Play, Pause, Gauge, Activity, Volume2, RotateCcw } from "lucide-react";
+
+import { PerformancePlot, type Channel } from './components/PerformancePlot';
+import { Play, Pause, Gauge, Volume2, VolumeX, RotateCcw, SlidersHorizontal, ChevronDown, ChevronLeft, ChevronRight, Save, X, Pin, Box, Square, Info, Undo2 } from 'lucide-react';
 
 const EngineWorkspace = React.lazy(() => import('./components/EngineWorkspace'));
 
@@ -46,7 +46,7 @@ type MicPosition = "tunnel" | "garage" | "open" | "track" | "dyno_room" | "cockp
 type GraphMode = "live" | "dyno";
 type GraphPage = "power" | "diagnostics";
 type DiagnosticMetricKey = "vePct" | "mapKpa" | "chargeTempC" | "airLbMin" | "injectorCc" | "compressorEffPct" | "densityRatio" | "bmepPsi" | "targetAfr" | "pr" | "eventHz";
-type ControlTab = "boats" | "planes" | "library" | "live" | "engine" | "induction" | "environment" | "audio";
+type ControlTab = "boats" | "planes" | "library" | "save" | "details" | "engine" | "induction" | "environment" | "audio";
 type FiringSoundMode = "stock" | "even" | "crossplane_i4" | "bigbang_i4" | "cp3_triple" | "bigbang_v4" | "oddfire_v6" | "lopey_v8";
 type ApplicationType = "car" | "plane" | "boat";
 
@@ -233,7 +233,7 @@ type SolvePoint = {
   eventHz: number;
 };
 
-type SweepRow = SolvePoint & { time?: number };
+export type SweepRow = SolvePoint & { time?: number };
 export type EnginePreset = { name: string; manufacturer?: string; nominalLitres?: number; setupKind?: "existing" | "illustrative"; config: Partial<SimConfig>; referenceName?: string; category?: string; era?: string; source?: string; referenceHp?: number; referenceRpm?: number; ratingAltitudeM?: number; evidence?: string; group?: "boat" | "plane" | "factory" | "custom" | "saved" };
 
 const PA_TO_PSI = 1 / PA_PER_PSI;
@@ -241,7 +241,7 @@ const KELVIN = 273.15;
 const R_AIR = 287.05;
 const GAMMA_AIR = 1.4;
 
-const fmt = (n: number, d = 0) => (Number.isFinite(n) ? n.toFixed(d) : "—");
+const fmt = (n: number, d = 0) => (Number.isFinite(n) ? n.toFixed(d).replace(/^-0(\.0+)?$/, '0$1') : "—");
 
 function resolveIdleRpm(config: SimConfig) {
   if(config.applicationType==='boat')return clamp(config.idleRpm,100,Math.min(1000,config.redline*.7));
@@ -757,13 +757,6 @@ function sanitizePreset(preset: unknown): EnginePreset | null {
 const defaultRuntime: RuntimeState = { rpm: 820, throttle: 0, afr: 13.1, ignitionDeg: 24 };
 
 const UI = {
-  page: "min-h-screen bg-[radial-gradient(circle_at_top,#0d1b38_0%,#081327_35%,#040913_100%)] text-slate-100 p-4 md:p-6",
-  card: "rounded-3xl border border-slate-700/80 bg-slate-950/90 shadow-[0_20px_70px_rgba(0,0,0,0.45)]",
-  softCard: "rounded-2xl border border-slate-700/70 bg-slate-900/85 shadow-lg",
-  title: "text-xl text-slate-50",
-  tabWrap: "grid grid-cols-5 gap-2",
-  tabButton: "flex min-h-[42px] items-center justify-center rounded-xl border border-slate-700 bg-slate-900 px-2 py-2 text-center text-xs sm:text-sm text-slate-300 transition hover:bg-slate-800 hover:text-slate-100",
-  tabButtonActive: "!border-sky-400/60 !bg-sky-500/20 !text-sky-100 shadow-[0_0_0_1px_rgba(147,197,253,0.35)]",
   select: "rounded-2xl border-slate-700 bg-slate-900 text-slate-100",
   buttonPrimary: "rounded-2xl border border-blue-300/25 bg-blue-400 text-slate-950 hover:bg-blue-300 font-semibold",
   buttonSecondary: "rounded-2xl border border-slate-700 bg-slate-800 text-slate-100 hover:bg-slate-700 font-medium",
@@ -1308,18 +1301,6 @@ function stepRuntime(config: SimConfig, runtime: RuntimeState, targetThrottle: n
   return {...runtime, road:vehicle?.road, throttle, charge, heat, shift, rpm:clamp(rpm,fastIdle,config.redline-25)};
 }
 
-function MetricCard({ label, value, sub }: { label: string; value: string; sub?: string }) {
-  return (
-    <Card className={UI.softCard}>
-      <CardContent className="p-4">
-        <div className="text-xs uppercase tracking-wide text-slate-400">{label}</div>
-        <div className="mt-1 text-2xl font-bold text-slate-100">{value}</div>
-        {sub ? <div className="mt-1 text-xs text-slate-400">{sub}</div> : null}
-      </CardContent>
-    </Card>
-  );
-}
-
 function LabeledSlider({ label, value, onChange, min, max, step = 1, display }: { label: string; value: number; onChange: (v: number) => void; min: number; max: number; step?: number; display: string }) {
   return (
     <div className="grid gap-2">
@@ -1332,32 +1313,6 @@ function LabeledSlider({ label, value, onChange, min, max, step = 1, display }: 
   );
 }
 
-function CustomTooltip({ active, payload, label, graphPage }: any) {
-  if (!active || !payload?.length) return null;
-  const row = payload[0]?.payload;
-  if (!row) return null;
-  return (
-    <div className="rounded-xl border border-slate-700 bg-slate-950/95 p-3 text-xs text-slate-200 shadow-2xl">
-      <div className="font-semibold text-slate-100">{typeof label === "number" ? (typeof row.time === "number" ? `${Number(label).toFixed(2)} s` : `${Math.round(label)} rpm`) : label}</div>
-      <div className="mt-2 grid gap-1">
-        {graphPage === "power" ? (
-          <>
-            <div>Horsepower: <b>{fmt(row.brakeHp, 1)}</b></div>
-            <div>Torque: <b>{fmt(row.torqueLbFt, 1)}</b></div>
-            <div>Boost: <b>{fmt(row.boostPsi, 1)} psi</b></div>
-          </>
-        ) : (
-          payload.map((entry: any) => {
-            const meta = diagnosticMetricMeta[entry.dataKey as DiagnosticMetricKey];
-            return meta ? <div key={entry.dataKey}>{meta.label}: <b>{meta.formatter(entry.value)}</b></div> : null;
-          })
-        )}
-      </div>
-    </div>
-  );
-}
-
-
 function EngineInfoBar({ config, point }: { config: SimConfig; point: SolvePoint }) {
   const layout = engineLayouts[config.engineLayout];
   const disp = displacementLitres(config.bore, config.stroke, layout.cylinders);
@@ -1369,11 +1324,11 @@ function EngineInfoBar({ config, point }: { config: SimConfig; point: SolvePoint
     ["Compression", `${fmt(config.compressionRatio, 1)}:1`],
     ["Valvetrain", config.valvetrainLayout.toUpperCase()],
     ["Bore x stroke", `${fmt(config.bore, 0)} × ${fmt(config.stroke, 0)} mm`],
-    ["Current rpm", `${fmt(point.rpm, 0)} rpm`],
+    ["Engine rpm", `${fmt(point.rpm, 0)} rpm`],
   ] as const;
 
   return (
-    <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
+    <div className="spec-grid">
       {items.map(([label, value]) => (
         <div key={label} className="rounded-xl border border-slate-700/70 bg-slate-900/70 p-3">
           <div className="text-[10px] uppercase tracking-wide text-slate-400">{label}</div>
@@ -1384,14 +1339,6 @@ function EngineInfoBar({ config, point }: { config: SimConfig; point: SolvePoint
   );
 }
 
-
-function ControlTabButton({ active, onClick, children }: { active: boolean; onClick: () => void; children: React.ReactNode }) {
-  return (
-    <button type="button" onClick={onClick} aria-pressed={active} className={`${UI.tabButton} ${active ? UI.tabButtonActive : ""}`}>
-      {children}
-    </button>
-  );
-}
 
 function getFiringModeOptions(layout: EngineLayout) {
   switch (layout) {
@@ -1446,7 +1393,7 @@ function runRuntimeSelfChecks() {
 export default function EngineSimulatorV2() {
   const startInBoats=typeof window!=='undefined'&&new URLSearchParams(window.location.search).get('section')==='boats';
   const startInPlanes=typeof window!=='undefined'&&new URLSearchParams(window.location.search).get('section')==='planes';
-  const [config, setConfig] = useState<SimConfig>(()=>startInBoats?configForPreset(boatPresets[0]):startInPlanes?configForPreset(planePresets[0]):defaultConfig);
+  const [config, commitConfig] = useState<SimConfig>(()=>startInBoats?configForPreset(boatPresets[0]):startInPlanes?configForPreset(planePresets[0]):defaultConfig);
   const [runtime, setRuntime] = useState<RuntimeState>(()=>startInBoats?{...defaultRuntime,rpm:boatPresets[0].config.idleRpm!}:startInPlanes?{...defaultRuntime,rpm:planePresets[0].config.idleRpm!}:defaultRuntime);
   const [graphMode, setGraphMode] = useState<GraphMode>("dyno");
   const [graphPage, setGraphPage] = useState<GraphPage>("power");
@@ -1458,27 +1405,52 @@ export default function EngineSimulatorV2() {
   const [holdRpm,setHoldRpm]=useState(2500);
   const [running, setRunning] = useState(true);
   const [audioEnabled, setAudioEnabled] = useState(false);
-  const [tab, setTab] = useState<ControlTab>(startInBoats?"boats":startInPlanes?"planes":"library");
+
+  const [tab,setTab]=useState<ControlTab|null>(startInBoats?'boats':startInPlanes?'planes':null);
+  const [inspect,setInspect]=useState(false);
+  const [baseline,setBaseline]=useState<{config:SimConfig; rows:SweepRow[]; peak:SweepRow}|null>(null);
+  const [boostTrace,setBoostTrace]=useState(false);
+  const [pull,setPull]=useState<'preview'|'complete'|'incomplete'>('preview');
+  const [cleanConfig,setCleanConfig]=useState(config);
+  const dragStart=useRef<SimConfig|null>(null);
+  const [previous,setPrevious]=useState<SimConfig|null>(null);
+  const [message,setMessage]=useState('');
+  const [soundError,setSoundError]=useState('');
+  const scrollPositions=useRef<Partial<Record<ControlTab,number>>>({});
+  const panelBody=useRef<HTMLDivElement>(null);
+  const panel=useRef<HTMLElement>(null);
+  const opener=useRef<HTMLElement|null>(null);
+  const lastTune=useRef<ControlTab>('engine');
+  const [narrow,setNarrow]=useState(()=>window.innerWidth<1200);
+  useEffect(()=>{
+    const query=window.matchMedia('(max-width:1199px)');
+    const change=()=>setNarrow(query.matches);
+    query.addEventListener('change',change);
+    return ()=>query.removeEventListener('change',change);
+  },[]);
   const [liveTrace, setLiveTrace] = useState<SweepRow[]>([]);
   const [liveThrottleTarget, setLiveThrottleTarget] = useState(defaultRuntime.throttle);
   const [sweepRunning, setSweepRunning] = useState(false);
-  const [sweepCursor, setSweepCursor] = useState(startInBoats?boatPresets[0].config.idleRpm!:1200);
+  const sweep = useMemo(() => buildDynoSweep(config), [config]);
+  const [sweepCursor, setSweepCursor] = useState(()=>sweep.reduce((a,b)=>b.torqueLbFt>a.torqueLbFt?b:a).rpm);
   const [copyStatus, setCopyStatus] = useState<"idle" | "copied" | "downloaded" | "blocked">("idle");
   const [presetSearch, setPresetSearch] = useState("");
   const [manufacturer, setManufacturer] = useState("Saab");
   const [planeSearch,setPlaneSearch]=useState("");
   const [boatSearch,setBoatSearch]=useState("");
   const [savePresetName, setSavePresetName] = useState("");
-  const [savedPresets, setSavedPresets] = useState<EnginePreset[]>([]);
+  const [savedPresets, setSavedPresets] = useState<EnginePreset[]>(()=>{
+    try {
+      const data=JSON.parse(localStorage.getItem(storageKey)??'[]');
+      return Array.isArray(data)?data.map(sanitizePreset).filter((p):p is EnginePreset=>!!p):[];
+    } catch {return []}
+  });
   const lastLiveTraceSampleRef = useRef(0);
   const liveSimulationTimeRef = useRef(0);
 
-  const sweep = useMemo(() => buildDynoSweep(config), [config]);
-  const maxLeftAxis = useMemo(() => Math.ceil((Math.max(...sweep.map((r) => Math.max(r.brakeHp, r.torqueLbFt))) * 1.08) / 25) * 25, [sweep]);
-  const minLeftAxis = Math.min(0,...liveTrace.map(row=>Math.min(row.brakeHp,row.torqueLbFt)));
-  const maxRightAxis = useMemo(() => Math.ceil((Math.max(...sweep.map((r) => r.boostPsi), 1) * 1.08) / 2) * 2, [sweep]);
   const livePoint = useMemo(() => solvePoint(config, runtime), [config, runtime]);
-  const sweepPoint = useMemo(() => solveDynoPoint(config, sweepCursor), [config, sweepCursor]);
+  const cursor=clamp(sweepCursor,sweep[0].rpm,config.redline);
+  const sweepPoint = useMemo(() => solveDynoPoint(config,cursor),[config,cursor]);
   const displayedPoint = useMemo(() => (graphMode === "dyno" ? sweepPoint : livePoint), [graphMode, sweepPoint, livePoint]);
   const displayedMetrics = { ...displayedPoint, vePct: displayedPoint.ve*100, compressorEffPct: displayedPoint.compressorEff*100 };
   const peakHp = useMemo(() => sweep.reduce((a, b) => (b.brakeHp > a.brakeHp ? b : a), sweep[0]), [sweep]);
@@ -1504,7 +1476,7 @@ export default function EngineSimulatorV2() {
   const userPresets = useMemo(() => filteredPresets.filter((p) => p.group === "saved" && p.config.applicationType!=='plane'&&p.config.applicationType!=='boat'), [filteredPresets]);
 
   const acousticHardware = useMemo(()=>acousticProfileFor({...config,acousticIdleRpm:resolveIdleRpm(config)}),[config]);
-  const { ensureAudio, acousticStatus } = useEngineAudio({...config,startCommand,passSerial,referenceSweep:graphMode==="dyno"&&sweepRunning,marineDrive:graphMode==="live",acousticIdleRpm:resolveIdleRpm(config)}, graphMode === "dyno" && sweepRunning ? sweepPoint : livePoint, audioEnabled, graphMode === "dyno" && sweepRunning ? 1 : runtime.throttle);
+  const { ensureAudio, acousticStatus } = useEngineAudio({...config,startCommand,passSerial,referenceSweep:graphMode==="dyno"&&sweepRunning,marineDrive:graphMode==="live",acousticIdleRpm:resolveIdleRpm(config)}, graphMode === "dyno" && sweepRunning ? sweepPoint : livePoint, audioEnabled && running, graphMode === "dyno" && sweepRunning ? 1 : runtime.throttle);
   const animationPoint = graphMode === "dyno" && sweepRunning ? sweepPoint : livePoint;
 
   useEffect(() => {
@@ -1517,23 +1489,12 @@ export default function EngineSimulatorV2() {
     return () => window.clearTimeout(id);
   }, [copyStatus]);
 
-  useEffect(() => {
-    try {
-      const raw = window.localStorage.getItem(storageKey);
-      if (!raw) return;
-      const parsed = JSON.parse(raw);
-      if (!Array.isArray(parsed)) return;
-      setSavedPresets(parsed.map(sanitizePreset).filter((preset): preset is EnginePreset => preset !== null));
-    } catch {
-      setSavedPresets([]);
-    }
-  }, []);
 
   useEffect(() => {
     try {
       window.localStorage.setItem(storageKey, JSON.stringify(savedPresets));
     } catch {
-      return;
+      setMessage('Storage unavailable. Export JSON to keep your preset.');
     }
   }, [savedPresets]);
 
@@ -1579,17 +1540,16 @@ export default function EngineSimulatorV2() {
   useEffect(() => {
     if(!sweepRunning) return;
     let last=performance.now();
+    let speed=sweep[0].rpm;
     const id=window.setInterval(()=>{
       const now=performance.now();
       const dt=Math.min(0.1,Math.max(0,(now-last)/1000));last=now;
-      setSweepCursor(prev=>{
-        const next=Math.min(config.redline,prev+(config.applicationType!=='car'?config.redline*.12:420)*dt);
-        if(next>=config.redline) setSweepRunning(false);
-        return next;
-      });
+      speed=Math.min(config.redline,speed+(config.applicationType!=='car'?config.redline*.12:420)*dt);
+      setSweepCursor(speed);
+      if(speed>=config.redline) {setSweepRunning(false);setPull("complete");}
     },1000/60);
     return ()=>window.clearInterval(id);
-  },[sweepRunning,config.redline,config.applicationType]);
+  },[sweepRunning,config.redline,config.applicationType,sweep]);
 
   const graphData = useMemo(() => {
     if (graphMode === "live") return liveTrace;
@@ -1603,29 +1563,24 @@ export default function EngineSimulatorV2() {
     vePct: row.ve * 100,
     compressorEffPct: row.compressorEff * 100,
   })), [graphData]);
-
-  const diagLeftMax = useMemo(() => {
-    const maxVal = Math.max(...chartData.map((row: any) => Number(row[diagLeftMetric]) || 0), 1);
-    return Math.ceil(maxVal * 1.08);
-  }, [chartData, diagLeftMetric]);
-
-  const diagRightMax = useMemo(() => {
-    const maxVal = Math.max(...chartData.map((row: any) => Number(row[diagRightMetric]) || 0), 1);
-    return Math.ceil(maxVal * 1.08);
-  }, [chartData, diagRightMetric]);
-
-  
   const lastLiveTime = useMemo(() => Number((liveTrace[liveTrace.length - 1]?.time ?? 0).toFixed(2)), [liveTrace]);
   const liveTimeStart = useMemo(() => Math.max(0, lastLiveTime - 5), [lastLiveTime]);
 
-  const applyPreset = (preset: EnginePreset, compare=audioEnabled && graphMode==='live') => {
+  const applyPreset = (preset: EnginePreset, compare=graphMode==='live') => {
     const nextConfig = configForPreset(preset);
     if(preset.group!=='saved' && config.applicationType==='car' && nextConfig.applicationType==='car')nextConfig.audioModel=config.audioModel;
     if(compare && nextConfig.applicationType===config.applicationType) {
       nextConfig.micPosition=config.micPosition;
       if(preset.group!=='saved')nextConfig.audioModel=config.audioModel;
     }
-    setConfig(nextConfig);
+    commitConfig(nextConfig);
+    setCleanConfig(nextConfig);
+    setPrevious(null);
+    setHoldSpeed(false);
+    setPull('preview');
+    if(tab!=='audio') closePanel();
+    setSavePresetName('');
+    setMessage('');
     setRuntime({ ...defaultRuntime, rpm: compare?clamp(runtime.rpm,resolveIdleRpm(nextConfig),nextConfig.redline-25):resolveIdleRpm(nextConfig), throttle: compare?runtime.throttle:0 });
     if(!compare)setLiveThrottleTarget(0);
     lastLiveTraceSampleRef.current = 0; liveSimulationTimeRef.current = 0;
@@ -1638,16 +1593,26 @@ export default function EngineSimulatorV2() {
 
   const saveCurrentPreset = () => {
     const baseName = savePresetName.trim() || `${engineLayouts[config.engineLayout].label} ${config.induction.toUpperCase()}`;
-    const uniqueName = savedPresets.some((preset) => preset.name === baseName) ? `${baseName} ${savedPresets.length + 1}` : baseName;
+    let uniqueName=baseName;
+    for(let i=2;allPresets.some(p=>p.name===uniqueName);i++) uniqueName=baseName+' '+i;
     const nextPreset: EnginePreset = { name: uniqueName, group: "saved", config: { ...sanitizeConfig(config) } };
     setSavedPresets((prev) => [...prev.filter((preset) => preset.name !== uniqueName), nextPreset]);
     setSavePresetName(uniqueName);
+    setCleanConfig(config);
+    setMessage('Saved '+uniqueName);
   };
 
   const deleteSavedPreset = (name: string) => {
     setSavedPresets((prev) => prev.filter((preset) => preset.name !== name));
   };
 
+  const setConfig = (change:React.SetStateAction<SimConfig>)=>{
+    setPrevious(dragStart.current??config);
+    commitConfig(change);
+    if(sweepRunning) setSweepRunning(false);
+    setPull('preview');
+    setMessage('');
+  };
   const updateConfig = <K extends keyof SimConfig>(key: K, value: SimConfig[K]) => setConfig((prev) => ({ ...prev, [key]: value }));
   const updateRuntime = <K extends keyof RuntimeState>(key: K, value: RuntimeState[K]) => {
     if (key === "throttle") {
@@ -1662,7 +1627,7 @@ export default function EngineSimulatorV2() {
   };
 
   const exportPayload = useMemo(() => ({
-    name: `${engineLayouts[config.engineLayout].label} ${config.induction}`,
+    name: config.gameMeta?.name ?? `${engineLayouts[config.engineLayout].label} ${config.induction}`,
     exportedAt: new Date().toISOString(),
     config,
   }), [config]);
@@ -1723,7 +1688,7 @@ export default function EngineSimulatorV2() {
 
   const comparisonPresets=useMemo(()=>allPresets.filter(p=>(p.config.applicationType??(p.group==='boat'||p.group==='plane'?p.group:'car'))===config.applicationType),[allPresets,config.applicationType]);
   const compareIndex=comparisonPresets.findIndex(p=>p.name===config.gameMeta?.name);
-  const stepEngine=(direction:number)=>applyPreset(comparisonPresets[(Math.max(0,compareIndex)+direction+comparisonPresets.length)%comparisonPresets.length],true);
+  const stepEngine=(direction:number)=>applyPreset(comparisonPresets[(Math.max(0,compareIndex)+direction+comparisonPresets.length)%comparisonPresets.length],graphMode==="live");
   const resetTemperature=(cold:boolean)=>{
     setGraphMode('live');
     setRunning(true);
@@ -1753,6 +1718,11 @@ export default function EngineSimulatorV2() {
   };
   const listenerLabels={...(config.applicationType==='car'?{tunnel:'Tunnel',garage:'Parking garage',open:'Open air',track:'Trackside pass'}:{}),dyno_room:'Dyno room',cockpit:'Cockpit',engine_bay:'Engine bay',intake_side:'Intake side',rear_exhaust:'Rear exhaust',roadside:'Roadside',runway:'Runway flyby'};
   const runSweep = async () => {
+    window.scrollTo(0,0);
+    setRunning(true);
+    setInspect(false);
+    closePanel();
+    setPull("preview");
     setGraphMode("dyno");
     setGraphPage("power");
     setSweepCursor((config.applicationType!=='car'?resolveIdleRpm(config):Math.max(1200, resolveIdleRpm(config))));
@@ -1762,83 +1732,302 @@ export default function EngineSimulatorV2() {
 
   const copyStatusText = copyStatus === "copied" ? "Configuration copied" : copyStatus === "downloaded" ? "Clipboard blocked, JSON downloaded instead" : copyStatus === "blocked" ? "Copy blocked" : "";
 
-  return (
-    <div className={UI.page}>
-      <div className="mx-auto grid max-w-7xl gap-6">
-        <div className="grid gap-6 lg:grid-cols-[420px_1fr] lg:items-start">
-          <Card className={`${UI.card} lg:sticky lg:top-4 lg:max-h-[calc(100vh-2rem)] flex flex-col overflow-hidden`}>
-            <CardHeader className="shrink-0 border-b border-slate-700/60 !pb-4">
-              <div className="flex items-center justify-between gap-2">
-                <div className="text-[10px] uppercase tracking-[0.25em] text-sky-400">Apex · Engine laboratory</div>
-                {config.applicationType==='car'&&<button className="rounded-md border border-sky-700 px-2 py-1 text-xs text-sky-200 hover:bg-sky-900"
-                  aria-pressed={config.audioModel==='gas-v3'} onClick={()=>updateConfig('audioModel',config.audioModel==='gas-v3'?'acoustic':'gas-v3')}>
-                  {config.audioModel==='gas-v3'?'Gen 3 on · use Gen 2':'Try Gen 3'}
-                </button>}
-              </div>
-              <CardTitle className={UI.title}>{config.gameMeta?.name ?? 'Custom engine'}</CardTitle>
-              <div className="grid gap-2 rounded-xl border border-slate-700 bg-slate-950/70 p-3">
-                <div className="flex items-end gap-1"><label className="grid min-w-0 flex-1 gap-1 text-xs text-slate-300">Compare engines
-                  <select className="w-full rounded bg-slate-800 p-2 text-sm" value={compareIndex} onChange={e=>{const p=comparisonPresets[Number(e.target.value)];if(p)applyPreset(p,true)}}>
-                    <option disabled value={-1}>Custom setup</option>
-                    {comparisonPresets.map((p,i)=><option key={i} value={i}>{p.name}</option>)}
-                  </select>
-                </label>
-                  <button className="rounded bg-slate-800 px-3 py-1.5" aria-label="Previous engine" onClick={()=>stepEngine(-1)}>‹</button>
-                  <button className="rounded bg-slate-800 px-3 py-1.5" aria-label="Next engine" onClick={()=>stepEngine(1)}>›</button>
-                </div>
-                <div className="flex flex-wrap items-end gap-2">
-                  <label className="grid flex-1 gap-1 text-xs text-slate-300">Listener
-                    <select className="rounded bg-slate-800 p-2 text-sm" value={config.micPosition} onChange={e=>updateConfig('micPosition',e.target.value as MicPosition)}>
-                      {Object.entries(listenerLabels).filter(([k])=>k!=='roadside'&&k!=='runway'||k===(config.applicationType==='plane'?'runway':config.applicationType==='car'?'roadside':'')).map(([k,v])=><option key={k} value={k}>{v}</option>)}
-                    </select>
-                  </label>
-                  {config.applicationType!=='boat'&&<Button className={UI.buttonPrimary} onClick={async()=>{if(!await ensureAudio())return;setAudioEnabled(true);setRunning(true);setSweepRunning(false);setGraphMode('live');updateConfig('micPosition',config.applicationType==='plane'?'runway':'roadside');setPassSerial(n=>n+1)}}>{config.applicationType==='plane'?'Fly past':'Drive past'}</Button>}
-                </div>
-                {config.applicationType==='plane'&&<div className="flex gap-2">
-                  <Button className={UI.buttonOutline} onClick={async()=>{if(!await ensureAudio())return;setAudioEnabled(true);setStartCommand({action:'restart',serial:Date.now()})}}>Start engine</Button>
+  const live=graphMode==='live';
+  const diagnostics=graphPage==='diagnostics';
+  const compare=!diagnostics&&!live?baseline:null;
+  const engineName=config.gameMeta?.name??'Custom engine';
+  const layout=engineLayouts[config.engineLayout];
+  const powerColour='#7bbaff', torqueColour='#ffc06e', boostColour='#56dfbb';
+  const tuneTabs={engine:'Engine',induction:'Boost',environment:'Test setup'};
+  const libraryTabs={library:'Cars',boats:'Boats',planes:'Planes'};
+  const libraryTab=config.applicationType==='boat'?'boats':config.applicationType==='plane'?'planes':'library';
+  const choosing=!!tab&&tab in libraryTabs;
+  const tuning=!!tab&&tab in tuneTabs;
+  const subTabs=choosing?libraryTabs:tuning?tuneTabs:null;
+  const panelTitle=choosing?'Choose engine':tuning?'Tune':tab==='audio'?'Sound':tab==='save'?'Save and export':'Engine details';
+  const dirty=useMemo(()=>JSON.stringify(config)!==JSON.stringify(cleanConfig),[config,cleanConfig]);
+  const displayRpm=(n:number)=>Math.round(n).toLocaleString('en-GB')+' rpm';
+  const delta=(v:number,d=1)=>(v>0?'+':'')+fmt(v,d)+' hp';
+  const atCursor=compare&&cursor>=compare.rows[0].rpm&&cursor<=compare.config.redline?solveDynoPoint(compare.config,cursor):null;
+  const fullChart=useMemo(()=>sweep.map(r=>({...r,vePct:r.ve*100,compressorEffPct:r.compressorEff*100})),[sweep]);
+  const channels:Channel[]=diagnostics?[
+    {key:diagLeftMetric,colour:diagnosticMetricMeta[diagLeftMetric].color},
+    {key:diagRightMetric,colour:diagnosticMetricMeta[diagRightMetric].color,right:true,dashed:true}
+  ]:[{key:'brakeHp',colour:powerColour}];
+  if(!diagnostics&&!compare)channels.push({key:'torqueLbFt',colour:torqueColour,dashed:true});
+  if(!diagnostics&&boostTrace&&config.induction!=='na')channels.push({key:'boostPsi',colour:boostColour,right:true});
+  const valveLimit=valvetrainCeiling(config);
+  const stopPull=()=>{if(sweepRunning){setSweepRunning(false);setPull('incomplete')}};
+  function closePanel(){
+    if(tab){
+      setTab(null);
+      const target=opener.current;
+      requestAnimationFrame(()=>target?.focus({preventScroll:true}));
+    }
+  }
+  function openPanel(next:ControlTab){
+    if(!tab)opener.current=document.activeElement as HTMLElement;
+    if(narrow)window.scrollTo(0,0);
+    if(next in tuneTabs)lastTune.current=next;
+
+    setTab(next);
+  }
+  React.useLayoutEffect(()=>{
+    if(!tab)return;
+    const endDrag=()=>{dragStart.current=null};
+    window.addEventListener('pointerup',endDrag);
+    window.addEventListener('pointercancel',endDrag);
+    const body=panelBody.current!;
+    body.scrollTop=scrollPositions.current[tab]??0;
+    const focus=body.querySelector<HTMLInputElement>('input[type="text"],input[placeholder]');
+    (choosing&&!narrow?focus:panel.current)?.focus({preventScroll:true});
+    const key=(e:KeyboardEvent)=>{
+      if(narrow&&e.key==='Tab'&&panel.current?.contains(e.target as Node)){
+        const focusable=Array.from(panel.current.querySelectorAll<HTMLElement>('button:enabled,input:enabled,select:enabled,summary,a[href],[tabindex="0"]')).filter(el=>el.getClientRects().length>0);
+        const first=focusable[0],last=focusable[focusable.length-1];
+        if(e.shiftKey&&(e.target===first||e.target===panel.current)){e.preventDefault();last?.focus()}
+        else if(!e.shiftKey&&e.target===last){e.preventDefault();first?.focus()}
+      }
+      if(e.key==='Escape'&&!e.defaultPrevented&&!document.querySelector('[data-state="open"][role="listbox"]'))closePanel();
+    };
+    window.addEventListener('keydown',key);
+    return ()=>{
+      window.removeEventListener('keydown',key);
+      window.removeEventListener('pointerup',endDrag);
+      window.removeEventListener('pointercancel',endDrag);
+      endDrag();
+    };
+  },[tab,narrow]);
+  const go=(mode:'dyno'|'live'|'inspect')=>{
+    window.scrollTo(0,0);
+    closePanel();
+    setInspect(mode==='inspect');
+    if(mode==='inspect')return;
+    if(mode==='live')stopPull();
+    setGraphMode(mode);
+  };
+  const toggleSound=async()=>{
+    if(audioEnabled){setAudioEnabled(false);return}
+    try{
+      if(await ensureAudio()){setAudioEnabled(true);setSoundError('');return}
+    }catch{/* Browser denied playback. */}
+    setSoundError('Audio unavailable. Check sound permissions.');
+  };
+  async function importSetup(file:File){
+    try{
+      if(file.size>200000)throw new Error();
+      const raw=JSON.parse(await file.text());
+      const input=raw?.config;
+      if(input?.gameMeta&&typeof input.gameMeta.name!=='string')throw new Error();
+      if(!input||!engineLayoutValues.includes(input.engineLayout)||!inductionValues.includes(input.induction)
+        ||!['bore','stroke','redline','compressionRatio'].every(k=>Number.isFinite(input[k])&&input[k]>0)
+        ||input.redline>30000||input.redline<200||input.bore>400||input.stroke>500
+        ||Object.entries(defaultConfig).some(([key,value])=>typeof value==='number'&&key in input&&!Number.isFinite(input[key])))throw new Error();
+      const preset=sanitizePreset({name:String(raw.name||file.name),config:input});
+      if(!preset)throw new Error();
+      const candidate=configForPreset(preset);
+      const minRpm=candidate.applicationType==='car'?Math.max(1200,resolveIdleRpm(candidate)):resolveIdleRpm(candidate);
+      if(minRpm>=candidate.redline||!buildDynoSweep(candidate).every(r=>[r.rpm,r.torqueLbFt,r.brakeHp,r.boostPsi].every(Number.isFinite)))throw new Error();
+      applyPreset(preset,false);
+    }catch{setMessage('Could not load this file. Choose a simulator JSON export.')}
+  }
+  const diagnosticPicker=(left:boolean)=>{
+    const metric=left?diagLeftMetric:diagRightMetric;
+    return <select aria-label={left?'Left axis':'Right axis'} style={{color:diagnosticMetricMeta[metric].color}}
+      value={metric} onChange={e=>(left?setDiagLeftMetric:setDiagRightMetric)(e.target.value as DiagnosticMetricKey)}>
+      {Object.entries(diagnosticMetricMeta).filter(([k])=>k!==(left?diagRightMetric:diagLeftMetric)).map(([k,m])=>
+        <option key={k} value={k}>{left?'L':'R'} · {m.label}</option>)}
+    </select>
+  };
+  const load=live?'Live':sweepRunning?'Sweep':'Cursor';
+  const status=live?running?'Live trace':'Paused':sweepRunning?'Pull in progress':pull==='complete'?'Pull complete':pull==='incomplete'?'Pull stopped · full curve preview':'Simulated full load';
+  const now=displayedPoint;
+  const driveControls=<div className="drive-controls">
+    <div className="section-heading">Drive controls <span>{running?'Live':'Paused'}</span></div>
+                    {config.applicationType==='plane'&&<div className="flex gap-2">
+                  <Button className={UI.buttonOutline} onClick={async()=>{if(!await ensureAudio())return;setAudioEnabled(true);setRunning(true);setStartCommand({action:'restart',serial:Date.now()})}}>Start engine</Button>
                   <Button className={UI.buttonOutline} onClick={()=>setStartCommand({action:'stop',serial:Date.now()})}>Cut ignition</Button>
                 </div>}
                 <label className="flex items-center gap-2 text-xs">Throttle <input className="min-w-0 flex-1" type="range" min={0} max={100} value={Math.round(liveThrottleTarget*100)} onChange={e=>updateRuntime('throttle',Number(e.target.value)/100)}/>{Math.round(liveThrottleTarget*100)}%</label>
-                <label className="flex items-center gap-2 text-xs"><input type="checkbox" disabled={!!runtime.road} checked={holdSpeed} onChange={e=>{setHoldSpeed(e.target.checked);setGraphMode('live');setSweepRunning(false)}}/>Hold RPM {holdSpeed&&<input aria-label="Held engine speed" className="w-20 rounded bg-slate-800 px-2" type="number" min={resolveIdleRpm(config)} max={config.redline-25} step={25} value={holdRpm} onChange={e=>setHoldRpm(Number(e.target.value))}/>}<span className="ml-auto tabular-nums">{Math.round(runtime.rpm)} rpm</span></label>
-              </div>
-              <div className="grid grid-cols-[1fr_auto] gap-2 pt-2">
-                <Button className={`${UI.buttonPrimary} !h-12`} onClick={() => sweepRunning ? setSweepRunning(false) : void runSweep()}>
-                  <Gauge className="h-4 w-4" /> {sweepRunning ? 'Stop dyno' : 'Run dyno'}
-                </Button>
-                <Button className={UI.buttonSecondary} variant="secondary" onClick={async () => { if (!audioEnabled) await ensureAudio(); setAudioEnabled(v=>!v); }}>
-                  <Volume2 className="h-4 w-4" /> {audioEnabled ? 'Mute' : 'Audio'}
-                </Button>
-              </div>
-              <div className="grid grid-cols-3 gap-1 pt-3" role="navigation" aria-label="Simulator sections">
-                <ControlTabButton active={tab === 'library'} onClick={() => setTab('library')}>Cars</ControlTabButton>
-                <ControlTabButton active={tab === 'boats'} onClick={() => setTab('boats')}>Boats</ControlTabButton>
-                <ControlTabButton active={tab === 'planes'} onClick={() => setTab('planes')}>Planes</ControlTabButton>
-                <ControlTabButton active={tab === 'engine'} onClick={() => setTab('engine')}>Engine</ControlTabButton>
-                <ControlTabButton active={tab === 'induction'} onClick={() => setTab('induction')}>Boost</ControlTabButton>
-                <ControlTabButton active={tab === 'live'} onClick={() => setTab('live')}>Drive</ControlTabButton>
-                <ControlTabButton active={tab === 'environment'} onClick={() => setTab('environment')}>Test setup</ControlTabButton>
-                <ControlTabButton active={tab === 'audio'} onClick={() => setTab('audio')}>Sound</ControlTabButton>
-              </div>
-            </CardHeader>
-            <CardContent className="min-h-0 grid gap-4 overflow-y-auto !pt-4 lg:flex-1">
-              {tab==='boats' && <div className="grid gap-4">
+                <label className="flex items-center gap-2 text-xs"><input type="checkbox" disabled={!!runtime.road} checked={holdSpeed} onChange={e=>{setHoldSpeed(e.target.checked);setGraphMode('live');setSweepRunning(false)}}/>Hold RPM {holdSpeed&&<input aria-label="Held engine speed" className="w-20 rounded bg-slate-800 px-2" type="number" min={resolveIdleRpm(config)} max={config.redline-25} step={25} value={holdRpm} onBlur={()=>setHoldRpm(clamp(holdRpm,resolveIdleRpm(config),config.redline-25))} onChange={e=>setHoldRpm(Number(e.target.value))}/>}<span className="ml-auto tabular-nums">{Math.round(runtime.rpm)} rpm</span></label>
+
+                  {config.applicationType==='car' && graphMode==='live' && <div className="text-xs tabular-nums text-sky-200">
+                    {fmt(livePoint.mapKpa,1)} kPa absolute · {livePoint.limiterActive?'Rev limiter':livePoint.ignitionCut?'Shift cut':livePoint.fuelCut ? 'Overrun fuel cut' : fmt(livePoint.fuelFlowKgHr,1)+' kg/h fuel'}
+                  </div>}
+    {config.applicationType==='car'&&<details className="fold"><summary>Road load · {runtime.road?(runtime.road.gear?'Gear '+runtime.road.gear:'Neutral'):'Test bench'}</summary>
+      <div className="grid gap-3 mt-3">
+                    <label className="grid gap-1 text-sm">Engine load
+                      <select aria-label="Engine load" className={UI.select} value={runtime.road?.gear??-1} onChange={e=>selectGear(Number(e.target.value))}>
+                        <option value={-1}>Test bench</option>
+                        <option value={0}>Neutral · free rev</option>
+                        {ratios.slice(1).map((r,i)=><option key={i} value={i+1}
+                          disabled={!!runtime.road&&coupledRpm({...runtime.road,gear:i+1})>config.redline-100}>
+                          Gear {i+1} · {r.toFixed(2)} ∶ 1
+                        </option>)}
+                      </select>
+                    </label>
+                    {runtime.road&&<>
+                      <div className="grid grid-cols-3 gap-2 tabular-nums text-xs text-slate-400">
+                        <div>Speed<b className="block text-base text-sky-200">{fmt(runtime.road.speed*2.23694)} mph</b></div>
+                        <div>Clutch<b className="block text-base text-slate-100">{fmt(runtime.road.engagement*100)}%</b></div>
+                        <div>Drive torque<b className="block text-base text-slate-100">{fmt(runtime.road.transmittedNm)} Nm</b></div>
+                      </div>
+                      <div className="grid grid-cols-2 gap-2">
+                        <Button className={UI.buttonOutline} disabled={runtime.road.gear<1||!!runtime.shift||coupledRpm({...runtime.road,gear:runtime.road.gear-1})>config.redline-100} onClick={()=>selectGear(runtime.road!.gear-1)}>Shift down</Button>
+                        <Button className={UI.buttonPrimary} disabled={runtime.road.gear>=6||!!runtime.shift||coupledRpm({...runtime.road,gear:runtime.road.gear+1})>config.redline-100} onClick={()=>selectGear(runtime.road!.gear+1)}>Shift up</Button>
+                      </div>
+                      <LabeledSlider label="Road brake" value={Math.round(runtime.road.brake*100)} min={0} max={100} onChange={v=>updateRoad('brake',v/100)} display={fmt(runtime.road.brake*100)+' %'}/>
+                      <details><summary className="cursor-pointer text-xs text-sky-200">Vehicle and rolling start</summary>
+                        <div className="mt-3 grid gap-3">
+                          <LabeledSlider label="Vehicle mass" min={650} max={2600} step={25} value={runtime.road.massKg} onChange={v=>updateRoad('massKg',v)} display={fmt(runtime.road.massKg)+' kg'}/>
+                          <LabeledSlider label="Final drive" min={2.5} max={5} step={.05} value={runtime.road.finalDrive} onChange={v=>updateRoad('finalDrive',v)} display={fmt(runtime.road.finalDrive,2)}/>
+                          <Button className={UI.buttonOutline} disabled={!runtime.road.gear} onClick={()=>setRuntime(prev=>prev.road?{...prev,shift:0,rpm:Math.min(config.redline*.6,3000),road:{...prev.road,brake:0,engagement:1,speed:Math.min(config.redline*.6,3000)*Math.PI/30/wheelRatio(prev.road)}}:prev)}>Rolling start · {fmt(Math.min(config.redline*.6,3000))} rpm</Button>
+                        </div>
+                      </details>
+                      <p className="text-xs text-slate-400">Generic six-speed gearbox with automatic clutch. Start in first or use a rolling start in a higher gear. Road speed sets intercooler airflow. Selecting the test bench restores Hold RPM and roller load.</p>
+                    </>}
+      </div></details>}
+    {config.applicationType==='car'&&<details className="fold"><summary>Temperature and rev limiter</summary>
+      <div className="grid gap-3 mt-3 text-sm">
+                    <div className="flex items-center justify-between"><b>Engine temperature</b>
+                      <span className="text-xs text-slate-400">{graphMode==='live'?'Live estimates':'Select a starting point'}</span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <Button className={UI.buttonOutline} variant="outline" onClick={()=>resetTemperature(true)}>Cold engine</Button>
+                      <Button className={UI.buttonOutline} variant="outline" onClick={()=>resetTemperature(false)}>Warm engine</Button>
+                    </div>
+                    {graphMode==='live'&&livePoint.thermal&&<div className="grid grid-cols-2 gap-2 tabular-nums text-xs">
+                      {[['Coolant',livePoint.thermal.water],['Oil',livePoint.thermal.oil],['Cylinder wall',livePoint.thermal.wall],
+                        ['Exhaust',livePoint.thermal.exhaust],['Intake',livePoint.thermal.intake],['Charge',livePoint.chargeTempC]].map(([k,v])=>
+                        <div className="flex justify-between gap-1 rounded bg-slate-800 px-2 py-2" key={k}><span className="text-slate-300">{k}</span><b>{fmt(Number(v))} °C</b></div>)}
+                    </div>}
+                    {graphMode==='live'&&livePoint.rotor&&<div className="rounded-lg bg-slate-800 p-2 text-xs tabular-nums">
+                      <div className="text-sky-200">Turbo shaft · {fmt(livePoint.rotor.rpm)} rpm</div>
+                      <div>Charge pipe {fmt(livePoint.rotor.pipePsi,1)} psi · Wastegate {fmt(livePoint.rotor.gate*100)}%</div>
+                      <div>Release {fmt(livePoint.rotor.release*100)}% · Flutter {fmt(livePoint.rotor.flutter*100)}%</div>
+                    </div>}
+                    <label className="grid gap-1">Rev limiter
+                      <select className={UI.select} value={config.injectionType==='carb'?'spark':config.limitMode??'fuel'} disabled={config.injectionType==='carb'} onChange={e=>updateConfig('limitMode',e.target.value as 'spark'|'fuel')}>
+                        <option value="fuel">Fuel cut</option><option value="spark">Ignition cut</option>
+                      </select>
+                    </label>
+                    {!runtime.road&&<><Button className={UI.buttonOutline} variant="outline" disabled={!running||graphMode!=='live'||holdSpeed||!!runtime.shift||runtime.rpm<resolveIdleRpm(config)*1.45}
+                      onClick={()=>setRuntime(prev=>({...prev,shift:.16}))}>Simulate upshift</Button>
+                    <p className="text-xs text-slate-400">Cold and warm reset the live run. An upshift interrupts ignition for 160 ms and reduces shaft speed by about a quarter. Release Hold RPM before shifting.</p></>}
+      </div></details>}
+    <details className="fold"><summary>Mixture and ignition</summary><div className="grid gap-4 mt-4">
+                        <LabeledSlider label="Mixture (gasoline-scale AFR)" value={runtime.afr} onChange={v=>updateRuntime("afr",v)} min={8} max={20} step={0.1} display={`${fmt(runtime.afr,1)} · λ ${fmt(runtime.afr/14.7,2)}`} />
+                  <LabeledSlider label="Ignition advance" value={runtime.ignitionDeg} onChange={v=>updateRuntime("ignitionDeg",v)} min={0} max={45} step={1} display={`${fmt(runtime.ignitionDeg)}° BTDC`} />
+
+      <p>Drive uses these values. Dyno uses the fuel target mixture and estimated best-torque timing.</p>
+    </div></details>
+                        <Button className={UI.buttonOutline} variant="outline" onClick={() => { lastLiveTraceSampleRef.current = 0; liveSimulationTimeRef.current = 0; setRuntime({ ...defaultRuntime, rpm: resolveIdleRpm(config) }); setHoldSpeed(false);setLiveThrottleTarget(defaultRuntime.throttle); setLiveTrace([]); setSweepCursor(config.applicationType==='car'?1200:resolveIdleRpm(config)); setSweepRunning(false); }}>
+                      <RotateCcw className="mr-2 h-4 w-4" /> Reset
+                    </Button>
+
+  </div>;
+  return <div className={'lab'+(inspect?' inspecting':'')+(tab?' with-panel':'')+(live?' driving':'')}>
+    <header className="lab-header" inert={!!tab&&narrow}>
+      <div className="lab-brand"><i/><b>APEX</b></div>
+      <button className="chooser" aria-label={'Choose engine, '+engineName} onClick={()=>choosing?closePanel():openPanel(libraryTab)} aria-expanded={choosing}>
+        <span><strong>{engineName}{dirty?' •':''}</strong><small>{fmt(livePoint.dispL,1)} L　/　{layout.label}　/　{config.induction==='na'?'NA':config.induction==='turbo'?'Turbo':'Supercharged'}</small></span><ChevronDown/>
+      </button>
+      <nav aria-label="Workspace">
+        <button aria-pressed={!live&&!inspect} onClick={()=>go('dyno')}>Dyno</button>
+        <button aria-pressed={live&&!inspect} onClick={()=>go('live')}>Drive</button>
+        <button aria-pressed={inspect} onClick={()=>go('inspect')}>Inspect 3D</button>
+      </nav>
+      <div className="lab-actions">
+        <button className="tool" title={running?"Pause simulation":"Resume simulation"} aria-label={running?'Pause simulation':'Resume simulation'} onClick={()=>{stopPull();setRunning(!running)}}>{running?<Pause/>:<Play/>}<span>{running?'Pause':'Resume'}</span></button>
+        <button className="tool tune" aria-expanded={tuning} onClick={()=>tuning?closePanel():openPanel(lastTune.current)}><SlidersHorizontal/>Tune</button>
+        <div className="sound-pair"><button className="tool" aria-pressed={audioEnabled} title={audioEnabled?"Mute audio":"Enable audio"} aria-label={audioEnabled?'Mute audio':'Enable audio'} onClick={toggleSound}>{audioEnabled?<Volume2/>:<VolumeX/>}<span>{audioEnabled?'Audio on':'Audio off'}</span></button>
+        <button className="tool" title="Sound settings" aria-label="Sound settings" aria-expanded={tab==='audio'} onClick={()=>tab==='audio'?closePanel():openPanel('audio')}><ChevronDown/></button></div>
+        <button className="tool" title="Save and export" aria-label="Save and export" aria-expanded={tab==='save'} onClick={()=>tab==='save'?closePanel():openPanel('save')}><Save/><span>Save</span></button>
+        <button className={'run'+(sweepRunning?' stopping':'')} onClick={()=>sweepRunning?stopPull():void runSweep()}>{sweepRunning?<Square/>:<Gauge/>}{sweepRunning?'Stop dyno':'Run dyno'}</button>
+      </div>
+    </header>
+    {soundError&&<div role="alert">{soundError}<button onClick={()=>setSoundError('')}>Dismiss</button></div>}
+    <main className="bench">
+      {!inspect&&<section className="readout" aria-label="Performance" inert={!!tab&&narrow}>
+        <div className="numbers">
+          {live?<>
+            <Stat label="Engine speed" value={Math.round(now.rpm).toLocaleString('en-GB')} unit="rpm" sub={holdSpeed?'Holding speed':fmt(runtime.throttle*100)+'% throttle'}/>
+            <Stat label="Live power" value={fmt(now.brakeHp)} unit="hp" colour={powerColour} sub={fmt(now.boostPsi,1)+' psi boost'}/>
+            <Stat label="Live torque" value={fmt(now.torqueLbFt)} unit="lb-ft" colour={torqueColour} sub={fmt(now.chargeTempC,1)+' °C charge'}/>
+          </>:<>
+            <Stat label={compare?'Current peak':'Peak power'} value={fmt(peakHp.brakeHp)} unit="hp" colour={powerColour} sub={displayRpm(peakHp.rpm)}/>
+            {compare?<>
+              <Stat label="Baseline peak" value={fmt(compare.peak.brakeHp)} unit="hp" sub={displayRpm(compare.peak.rpm)}/>
+              <Stat label="Peak change" value={delta(peakHp.brakeHp-compare.peak.brakeHp,1).replace(' hp','')} unit="hp" colour={boostColour} sub={compare.config.gameMeta?.name??'Pinned setup'}/>
+            </>:<>
+              <Stat label="Peak torque" value={fmt(peakTq.torqueLbFt)} unit="lb-ft" sub={displayRpm(peakTq.rpm)} colour={torqueColour}/>
+              {config.induction==='na'?<Stat label="Peak airflow" value={fmt(peakAirflow.airLbMin,1)} unit="lb/min" sub={displayRpm(peakAirflow.rpm)}/>:<Stat label="Peak boost" value={fmt(peakBoost.boostPsi,1)} unit="psi" sub={displayRpm(peakBoost.rpm)}/>}
+            </>}
+          </>}
+          <div className="pull-status">
+            {!live&&<button className="tool" disabled={sweepRunning} onClick={()=>{setBaseline(baseline?null:{config,rows:sweep,peak:peakHp});setGraphPage('power')}}>{baseline?<X/>:<Pin/>}{baseline?'Clear baseline':'Pin as baseline'}</button>}
+            <small role="status">{status}</small>
+          </div>
+        </div>
+        <div className="plot-tools">
+          <div className="modes"><button aria-pressed={!diagnostics} onClick={()=>setGraphPage('power')}>Power</button><button aria-pressed={diagnostics} onClick={()=>setGraphPage('diagnostics')}>Diagnostics</button></div>
+          <div className="legend">{diagnostics?<>{diagnosticPicker(true)}{diagnosticPicker(false)}</>:<>
+            <span>Power / hp</span><span className={compare?'pinned':''}>{compare?'Baseline / hp':'Torque / lb-ft'}</span>
+            {config.induction!=='na'&&<button aria-pressed={boostTrace} onClick={()=>setBoostTrace(v=>!v)}>{boostTrace?'− Boost / psi':'+ Boost'}</button>}
+          </>}</div>
+        </div>
+        <PerformancePlot data={chartData} scaleData={live?chartData:fullChart} channels={channels} live={live}
+          reference={compare?.rows} cursor={cursor} onSeek={live||sweepRunning?undefined:setSweepCursor}
+          domain={live?[liveTimeStart,Math.max(5,lastLiveTime)]:[sweep[0].rpm,config.redline]}/>
+        <div className="cursor-bar">
+          <span>{load} <b>{displayRpm(now.rpm)}</b></span>
+          {diagnostics?[diagLeftMetric,diagRightMetric].map(k=><span key={k}>{diagnosticMetricMeta[k].label} <b style={{color:diagnosticMetricMeta[k].color}}>{diagnosticMetricMeta[k].formatter(displayedMetrics[k])}</b></span>):<>
+            <b style={{color:powerColour}}>{fmt(now.brakeHp,1)} hp</b>
+            {compare?atCursor?<><b>{fmt(atCursor.brakeHp,1)} hp</b><b style={{color:boostColour}}>Δ {delta(now.brakeHp-atCursor.brakeHp)}</b></>:<span>Outside baseline range</span>:<>
+              <b style={{color:torqueColour}}>{fmt(now.torqueLbFt,1)} lb-ft</b><b>{fmt(now.boostPsi,1)} psi</b><b>{fmt(now.chargeTempC,1)} °C</b>
+            </>}
+          </>}
+        </div>
+        <div className="evidence">
+          <button onClick={()=>openPanel('details')}><Info/>Engine details</button>
+          <span>{activeCalibration&&config.calibrationEnabled!==false?(stockCalibration?'Source calibrated':'Modified setup'):selectedPreset?.setupKind==='illustrative'?'Approximate setup':'Simulated estimate'}{activeMap&&config.induction==='turbo'&&now.compressorMapStatus!=='sampled'?' · Map fallback':''}</span>
+          {!live&&peakHp.rpm>valveLimit&&<span className="limit">Peak above {displayRpm(valveLimit)} valve limit</span>}
+        </div>
+      </section>}
+      <section className="model-dock" inert={!!tab&&narrow}>
+        <div className="model-title"><h2>Engine preview</h2><button className="tool" aria-label="Expand engine preview" onClick={()=>go('inspect')}><Box/>Inspect 3D</button></div>
+        <React.Suspense fallback={<div className="preparing">Preparing engine…</div>}>
+          <EngineWorkspace config={config} rpm={animationPoint.rpm} shaftSignal={animationPoint.shaftSignal} point={animationPoint} throttle={sweepRunning?1:runtime.throttle} running={running} startCommand={startCommand} sweeping={sweepRunning}/>
+        </React.Suspense>
+        {!inspect&&(live?driveControls:<div className="test-summary">
+          <div className="section-heading">Test setup<button onClick={()=>openPanel('environment')}>Edit <ChevronRight/></button></div>
+          <Detail label="Ambient temperature" value={fmt(config.ambientTemp)+' °C'}/>
+          <Detail label="Graph cutoff" value={displayRpm(config.redline)}/>
+          <Detail label="Valvetrain ceiling" value={displayRpm(valveLimit)}/>
+        </div>)}
+      </section>
+      {tab&&narrow&&<div className="sheet-backdrop" aria-hidden="true" onClick={closePanel}/>}
+      {tab&&<aside className="drawer" ref={panel} role={narrow?'dialog':'region'} aria-modal={narrow||undefined} aria-label={panelTitle} tabIndex={-1}>
+        <div className="drawer-title"><h2>{panelTitle}</h2>
+          {tuning&&<button className="tool" disabled={!previous} onClick={()=>{if(previous){commitConfig(previous);setPrevious(null);stopPull();setPull('preview')}}}><Undo2/>Undo</button>}
+          <button className="tool" aria-label="Close panel" onClick={closePanel}><X/></button>
+        </div>
+        {subTabs&&<div className="modes">{Object.entries(subTabs).map(([k,label])=><button key={k} aria-pressed={k===tab} onClick={()=>openPanel(k as ControlTab)}>{label}</button>)}</div>}
+        {narrow && tuning && <div className="tune-result"><span>Peak power <b>{fmt(peakHp.brakeHp)} hp</b></span><span>{baseline?'Δ '+delta(peakHp.brakeHp-baseline.peak.brakeHp):fmt(peakTq.torqueLbFt)+' lb-ft'}</span></div>}
+        <div className="settings" ref={panelBody} key={tab} onPointerDownCapture={()=>{dragStart.current=config}} onScroll={e=>scrollPositions.current[tab]=e.currentTarget.scrollTop}>
+          {choosing&&<div className="switcher">
+            <button className="tool" aria-label="Previous engine" onClick={()=>stepEngine(-1)}><ChevronLeft/></button>
+            <span>{engineName}{dirty?' · Unsaved changes':''}</span>
+            <button className="tool" aria-label="Next engine" onClick={()=>stepEngine(1)}><ChevronRight/></button>
+          </div>}
+                        {tab==='boats' && <div className="grid gap-4">
                 <div><h3 className="font-semibold text-sky-300">Boats · engines through 1929</h3><p className="mt-2 text-xs text-slate-400">20 game engines based on produced marine engines and period aircraft conversions. Select an engine, enable Audio, then use Drive to hear it under propeller load.</p></div>
                 <input aria-label="Find a boat engine" placeholder="Search game name, historical engine or type…" className={UI.select} value={boatSearch} onChange={e=>setBoatSearch(e.target.value)}/>
                 {['Working singles & twins','Paraffin workboats','Launch fours & sixes','Outboards','Aircraft-powered racers'].map(category=>{const entries=boatPresets.filter(p=>p.category===category&&`${p.name} ${p.referenceName} ${p.category}`.toLowerCase().includes(boatSearch.toLowerCase()));return entries.length?<details open key={category} className="rounded-xl border border-slate-700 p-3"><summary className="cursor-pointer font-medium">{category} · {entries.length}</summary><div className="mt-2 grid gap-2">{entries.map(p=><button key={p.name} aria-pressed={config.gameMeta?.name===p.name} onClick={()=>applyPreset(p)} className={`rounded-lg border p-3 text-left ${config.gameMeta?.name===p.name?'border-sky-400 bg-sky-950':'border-slate-700 bg-slate-900'}`}><span className="block text-sm font-semibold">{p.name}</span><span className="block text-xs text-slate-400">{p.referenceName} · {p.era}<br/>{engineLayouts[p.config.engineLayout!].label} · {p.config.engineCycle==='two'?'Two-stroke':'Four-stroke'} · {p.referenceHp} hp reference</span></button>)}</div></details>:null;})}
                 {selectedPreset?.group==='boat'&&<div className="rounded-xl border border-sky-800 p-3 text-xs text-slate-300"><strong>{selectedPreset.referenceName}</strong><p className="my-2">{selectedPreset.evidence}</p><p>Setup anchor: {selectedPreset.referenceHp} hp at {selectedPreset.referenceRpm} RPM. Estimated dimensions/RPM are identified above. Curves between ratings are inferred.</p><a className="block mt-2 text-sky-300 underline" href={selectedPreset.source} target="_blank" rel="noreferrer">Historical reference</a></div>}
                 {savedPresets.some(p=>p.config.applicationType==='boat')&&<details open><summary>Saved boat setups</summary>{savedPresets.filter(p=>p.config.applicationType==='boat').map(p=><Button key={p.name} className={UI.buttonOutline} onClick={()=>applyPreset(p)}>{p.name}</Button>)}</details>}
-                {config.applicationType==='boat'&&<div className="grid gap-3 rounded-xl border border-slate-700 p-3"><h3 className="text-sm font-semibold">Marine installation</h3>
-                  <label className="text-sm">Operating cycle<select aria-label="Marine operating cycle" className={UI.select} value={config.engineCycle??'four'} onChange={e=>updateConfig('engineCycle',e.target.value as SimConfig['engineCycle'])}><option value="four">Four-stroke</option><option value="two">Two-stroke</option></select></label>
-                  <label className="text-sm">Exhaust cooling<select aria-label="Marine exhaust cooling" className={UI.select} value={config.marineExhaust??'wet'} onChange={e=>updateConfig('marineExhaust',e.target.value as SimConfig['marineExhaust'])}><option value="wet">Wet exhaust · water-cooled discharge</option><option value="dry">Dry exhaust</option></select></label>
-                  <label className="text-sm">Exhaust outlet<select aria-label="Marine exhaust outlet" className={UI.select} value={config.marineOutlet??'above'} onChange={e=>updateConfig('marineOutlet',e.target.value as SimConfig['marineOutlet'])}><option value="above">Above water</option><option value="submerged">Submerged outlet</option></select></label>
-                  {engineLayouts[config.engineLayout].cylinders===2&&<label className="text-sm">Twin firing<select aria-label="Marine twin firing" className={UI.select} value={config.marineFiring??'even'} onChange={e=>updateConfig('marineFiring',e.target.value as SimConfig['marineFiring'])}><option value="even">Evenly spaced</option><option value="paired">Simultaneous pair</option><option value="uneven_twin">180° / 540° · four-stroke</option></select></label>}
-                  <LabeledSlider label="Engine enclosure" value={config.marineEnclosure??.4} min={0} max={1} step={.05} onChange={v=>updateConfig('marineEnclosure',v)} display={`${fmt((config.marineEnclosure??.4)*100)} %`} />
-                  <LabeledSlider label="Propeller load" value={config.marinePropLoad??1} min={0} max={1.5} step={.05} onChange={v=>updateConfig('marinePropLoad',v)} display={`${fmt((config.marinePropLoad??1)*100)} % · Drive mode`} />
-                  <p className="text-xs text-slate-400">Wet exhaust and outlet depth shape the exhaust sound; enclosure muffles intake and machinery. Edit silencers and pipe lengths under Sound. In Drive, propeller resistance rises with RPM squared; 100% matches the reference engine at rated RPM. These installations are illustrative: water effects are acoustic approximations, with no hull, cavitation or boat-speed prediction. Hot-bulb and paraffin examples represent warm operation; their fuel thermodynamics are approximate.</p>
-                </div>}
-              </div>}
-
-              {tab==='planes' && <div className="grid gap-4">
+</div>}
+                        {tab==='planes' && <div className="grid gap-4">
                 <div><h3 className="font-semibold text-sky-300">Aircraft engine collection</h3><p className="mt-2 text-xs text-slate-400">Interwar engines and the complete Rivet set, from First World War rotaries to the early Jumo turbojet. Audio and curves are procedural estimates.</p></div>
                 <details className="rounded-xl border border-sky-900 bg-sky-950/30 p-3"><summary className="cursor-pointer text-sm font-medium text-sky-300">Real engine sound references</summary><p className="my-2 text-xs text-slate-400">Compare exhaust bark, idle unevenness and mechanical noise across real installations. These references guide the synthesis; they are not exact sound matches for every engine.</p><div className="grid gap-3">{planeAudioReferences.map(r=><div key={r.url}><a className="text-sm text-sky-300 underline" href={r.url} target="_blank" rel="noreferrer">{r.title}</a><p className="mt-1 text-xs text-slate-400">{r.note}</p></div>)}</div></details>
                 <input aria-label="Find a plane engine" placeholder="Search engine, historical reference or layout…" className={UI.select} value={planeSearch} onChange={e=>setPlaneSearch(e.target.value)}/>
@@ -1846,21 +2035,8 @@ export default function EngineSimulatorV2() {
                 {['Inline','Flat','Radial','V','Rotary','W'].map(category=>{const entries=planePresets.filter(p=>p.category===category&&`${p.name} ${p.referenceName} ${p.category}`.toLowerCase().includes(planeSearch.toLowerCase()));return entries.length?<details open key={category} className="rounded-xl border border-slate-700 p-3"><summary className="cursor-pointer font-medium">{category} · {entries.length}</summary><div className="mt-2 grid gap-2">{entries.map(p=><button key={p.name} aria-pressed={config.gameMeta?.name===p.name} onClick={()=>applyPreset(p)} className={`rounded-lg border p-3 text-left ${config.gameMeta?.name===p.name?'border-sky-400 bg-sky-950':'border-slate-700 bg-slate-900'}`}><span className="block text-sm font-semibold">{p.name}</span><span className="block text-xs text-slate-400">{p.referenceName} · {p.era}<br/>{engineLayouts[p.config.engineLayout!].label} · {p.nominalLitres?.toFixed(1)} L · {p.referenceHp} hp reference</span></button>)}</div></details>:null;})}
                 {selectedPreset?.group==='plane' && <div className="rounded-xl border border-sky-800 p-3 text-xs text-slate-300"><strong>{selectedPreset.referenceName}</strong><p className="my-2">{selectedPreset.evidence}</p><p>Reference: {selectedPreset.referenceHp} hp at {selectedPreset.referenceRpm} RPM; rating altitude {selectedPreset.ratingAltitudeM??0} m. The curve is normalised at this point; other RPMs remain inferred. Full throttle on a bench does not validate propeller thrust or flight performance.</p><a className="block mt-2 text-sky-300 underline" href={selectedPreset.source} target="_blank" rel="noreferrer">Historical reference</a></div>}
                 {savedPresets.some(p=>p.config.applicationType==='plane')&&<details open><summary>Saved plane setups</summary>{savedPresets.filter(p=>p.config.applicationType==='plane').map(p=><Button key={p.name} className={UI.buttonOutline} onClick={()=>applyPreset(p)}>{p.name}</Button>)}</details>}
-                {config.applicationType==='plane' && <div className="grid gap-3 rounded-xl border border-slate-700 p-3"><h3 className="text-sm font-semibold">Propeller & aircraft sound</h3><label className="text-sm">Exhaust installation<select aria-label="Aircraft exhaust installation" className={UI.select} value={config.planeExhaust??'stubs'} onChange={e=>updateConfig('planeExhaust',e.target.value as SimConfig['planeExhaust'])}><option value="stubs">Individual short exhaust stubs</option><option value="collector">Collector and tailpipe</option></select></label><label className="text-sm"><input type="checkbox" checked={config.sleeveValves??false} onChange={e=>updateConfig('sleeveValves',e.target.checked)}/> Sleeve valves · reduced poppet-valve tick</label><p className="text-xs text-slate-400">Editable example installation. Prop RPM = engine RPM × reduction ratio. Propeller sound includes blade passage pulses and tip-speed noise.</p><label className="text-sm"><input type="checkbox" checked={config.propellerEnabled!==false} onChange={e=>updateConfig('propellerEnabled',e.target.checked)}/> Propeller sound</label>
-                  <LabeledSlider label="Propeller blades" value={config.propellerBlades??2} min={2} max={4} step={1} onChange={v=>updateConfig('propellerBlades',v)} display={`${config.propellerBlades??2}`} />
-                  <LabeledSlider label="Propeller reduction ratio" value={config.propellerRatio??1} min={.25} max={1} step={.01} onChange={v=>updateConfig('propellerRatio',v)} display={`${fmt(config.propellerRatio??1,2)} · ${fmt(displayedPoint.rpm*(config.propellerRatio??1))} prop RPM`} />
-                  <LabeledSlider label="Propeller diameter" value={config.propellerDiameterM??2} min={.8} max={4.5} step={.05} onChange={v=>updateConfig('propellerDiameterM',v)} display={`${fmt(config.propellerDiameterM??2,2)} m · estimated`} />
-                  <label className="grid gap-1 text-sm">Starter drive
-                    <select className="rounded bg-slate-800 p-2" value={config.starterType??'auto'} onChange={e=>updateConfig('starterType',e.target.value as 'auto'|'electric'|'inertia')}>
-                      <option value="auto">Factory starter</option><option value="electric">Electric geared motor</option><option value="inertia">Inertia flywheel</option>
-                    </select>
-                  </label>
-                  <LabeledSlider label="Propeller loudness" value={config.propellerLoudness??.6} min={0} max={1.5} step={.05} onChange={v=>updateConfig('propellerLoudness',v)} display={`${fmt((config.propellerLoudness??.6)*100)} %`} />
-                  {config.engineLayout==='rotary9'&&<label className="text-sm"><input type="checkbox" checked={config.rotaryBlip??false} onChange={e=>updateConfig('rotaryBlip',e.target.checked)}/> Hold ignition cut / blip · combustion stops, propeller coasts at simulated RPM</label>}
-                  <p className="text-xs text-slate-400">Use Drive for throttle control, Test setup for altitude, and Sound for microphone position. The rotary ignition cut also removes combustion torque; full historical rotary controls and gyroscopic flight dynamics are not simulated.</p>
-                </div>}
-              </div>}
-              {tab === 'library' && (
+</div>}
+                        {tab === 'library' && (
                 <div className="grid gap-4">
                   <div className="grid gap-2">
                     <label htmlFor="engine-search" className="text-xs font-medium text-slate-300">Find an engine</label>
@@ -1912,123 +2088,71 @@ export default function EngineSimulatorV2() {
                     ) : <div className="text-xs text-slate-400">No saved presets yet.</div>}
                   </div>
 
-                  <details className="rounded-xl border border-slate-700/60 p-3"><summary className="cursor-pointer text-sm text-slate-300">Save or export your setup</summary>
-                    <div className="mt-3 grid gap-2">
+</div>)}
+          {tab==='save'&&<>
+            <p>{engineName}{dirty?' · Unsaved changes':''}</p>
+                                <div className="mt-3 grid gap-2">
                       <input value={savePresetName} onChange={e=>setSavePresetName(e.target.value)} placeholder="Name your setup" aria-label="Preset name" className="h-10 rounded-xl border border-slate-700 bg-slate-950 px-3 text-sm" />
                       <Button className={UI.buttonOutline} variant="outline" onClick={saveCurrentPreset}>Save current</Button>
                       <div className="grid grid-cols-2 gap-2"><Button variant="outline" onClick={exportConfigFile}>Export JSON</Button><Button variant="outline" onClick={copyConfigJson}>Copy JSON</Button></div>
                       {copyStatusText && <span className="text-xs text-slate-400">{copyStatusText}</span>}
                     </div>
-                  </details>
-                </div>
-              )}
-              {tab === "live" && (
-                <div className="grid gap-4">
-                  <p className="text-xs text-slate-400">Move the throttle to free-rev, or use Run dyno above for a full-load sweep.</p>
-                  <div className="text-xs text-slate-400">Live mode uses your mixture and ignition settings. Dyno uses fuel-specific target mixture and estimated best-torque timing.</div>
-                  {config.applicationType==='car' && graphMode==='live' && <div className="text-xs tabular-nums text-sky-200">
-                    {fmt(livePoint.mapKpa,1)} kPa absolute · {livePoint.limiterActive?'Rev limiter':livePoint.ignitionCut?'Shift cut':livePoint.fuelCut ? 'Overrun fuel cut' : fmt(livePoint.fuelFlowKgHr,1)+' kg/h fuel'}
-                  </div>}
-                  {config.applicationType==='car'&&<section className="grid gap-3 rounded-xl border border-slate-700 bg-slate-950/60 p-3">
-                    <label className="grid gap-1 text-sm">Engine load
-                      <select aria-label="Engine load" className={UI.select} value={runtime.road?.gear??-1} onChange={e=>selectGear(Number(e.target.value))}>
-                        <option value={-1}>Test bench</option>
-                        <option value={0}>Neutral · free rev</option>
-                        {ratios.slice(1).map((r,i)=><option key={i} value={i+1}
-                          disabled={!!runtime.road&&coupledRpm({...runtime.road,gear:i+1})>config.redline-100}>
-                          Gear {i+1} · {r.toFixed(2)} ∶ 1
-                        </option>)}
-                      </select>
-                    </label>
-                    {runtime.road&&<>
-                      <div className="grid grid-cols-3 gap-2 tabular-nums text-xs text-slate-400">
-                        <div>Speed<b className="block text-base text-sky-200">{fmt(runtime.road.speed*2.23694)} mph</b></div>
-                        <div>Clutch<b className="block text-base text-slate-100">{fmt(runtime.road.engagement*100)}%</b></div>
-                        <div>Drive torque<b className="block text-base text-slate-100">{fmt(runtime.road.transmittedNm)} Nm</b></div>
-                      </div>
-                      <div className="grid grid-cols-2 gap-2">
-                        <Button className={UI.buttonOutline} disabled={runtime.road.gear<1||!!runtime.shift||coupledRpm({...runtime.road,gear:runtime.road.gear-1})>config.redline-100} onClick={()=>selectGear(runtime.road!.gear-1)}>Shift down</Button>
-                        <Button className={UI.buttonPrimary} disabled={runtime.road.gear>=6||!!runtime.shift||coupledRpm({...runtime.road,gear:runtime.road.gear+1})>config.redline-100} onClick={()=>selectGear(runtime.road!.gear+1)}>Shift up</Button>
-                      </div>
-                      <LabeledSlider label="Road brake" value={Math.round(runtime.road.brake*100)} min={0} max={100} onChange={v=>updateRoad('brake',v/100)} display={fmt(runtime.road.brake*100)+' %'}/>
-                      <details><summary className="cursor-pointer text-xs text-sky-200">Vehicle and rolling start</summary>
-                        <div className="mt-3 grid gap-3">
-                          <LabeledSlider label="Vehicle mass" min={650} max={2600} step={25} value={runtime.road.massKg} onChange={v=>updateRoad('massKg',v)} display={fmt(runtime.road.massKg)+' kg'}/>
-                          <LabeledSlider label="Final drive" min={2.5} max={5} step={.05} value={runtime.road.finalDrive} onChange={v=>updateRoad('finalDrive',v)} display={fmt(runtime.road.finalDrive,2)}/>
-                          <Button className={UI.buttonOutline} disabled={!runtime.road.gear} onClick={()=>setRuntime(prev=>prev.road?{...prev,shift:0,rpm:Math.min(config.redline*.6,3000),road:{...prev.road,brake:0,engagement:1,speed:Math.min(config.redline*.6,3000)*Math.PI/30/wheelRatio(prev.road)}}:prev)}>Rolling start · {fmt(Math.min(config.redline*.6,3000))} rpm</Button>
-                        </div>
-                      </details>
-                      <p className="text-xs text-slate-400">Generic six-speed gearbox with automatic clutch. Start in first or use a rolling start in a higher gear. Road speed sets intercooler airflow. Selecting the test bench restores Hold RPM and roller load.</p>
-                    </>}
-                  </section>}
-                  {config.applicationType==='car' && <section className="grid gap-3 rounded-xl border border-slate-700 bg-slate-900/70 p-3 text-sm">
-                    <div className="flex items-center justify-between"><b>Engine temperature</b>
-                      <span className="text-xs text-slate-400">{graphMode==='live'?'Live estimates':'Select a starting point'}</span>
-                    </div>
-                    <div className="grid grid-cols-2 gap-2">
-                      <Button className={UI.buttonOutline} variant="outline" onClick={()=>resetTemperature(true)}>Cold engine</Button>
-                      <Button className={UI.buttonOutline} variant="outline" onClick={()=>resetTemperature(false)}>Warm engine</Button>
-                    </div>
-                    {graphMode==='live'&&livePoint.thermal&&<div className="grid grid-cols-2 gap-2 tabular-nums text-xs">
-                      {[['Coolant',livePoint.thermal.water],['Oil',livePoint.thermal.oil],['Cylinder wall',livePoint.thermal.wall],
-                        ['Exhaust',livePoint.thermal.exhaust],['Intake',livePoint.thermal.intake],['Charge',livePoint.chargeTempC]].map(([k,v])=>
-                        <div className="flex justify-between gap-1 rounded bg-slate-800 px-2 py-2" key={k}><span className="text-slate-300">{k}</span><b>{fmt(Number(v))} °C</b></div>)}
-                    </div>}
-                    {graphMode==='live'&&livePoint.rotor&&<div className="rounded-lg bg-slate-800 p-2 text-xs tabular-nums">
-                      <div className="text-sky-200">Turbo shaft · {fmt(livePoint.rotor.rpm)} rpm</div>
-                      <div>Charge pipe {fmt(livePoint.rotor.pipePsi,1)} psi · Wastegate {fmt(livePoint.rotor.gate*100)}%</div>
-                      <div>Release {fmt(livePoint.rotor.release*100)}% · Flutter {fmt(livePoint.rotor.flutter*100)}%</div>
-                    </div>}
-                    <label className="grid gap-1">Rev limiter
-                      <select className={UI.select} value={config.injectionType==='carb'?'spark':config.limitMode??'fuel'} disabled={config.injectionType==='carb'} onChange={e=>updateConfig('limitMode',e.target.value as 'spark'|'fuel')}>
-                        <option value="fuel">Fuel cut</option><option value="spark">Ignition cut</option>
-                      </select>
-                    </label>
-                    {!runtime.road&&<><Button className={UI.buttonOutline} variant="outline" disabled={!running||graphMode!=='live'||holdSpeed||!!runtime.shift||runtime.rpm<resolveIdleRpm(config)*1.45}
-                      onClick={()=>setRuntime(prev=>({...prev,shift:.16}))}>Simulate upshift</Button>
-                    <p className="text-xs text-slate-400">Cold and warm reset the live run. An upshift interrupts ignition for 160 ms and reduces shaft speed by about a quarter. Release Hold RPM before shifting.</p></>}
-                  </section>}
-                  <LabeledSlider label="Mixture (gasoline-scale AFR)" value={runtime.afr} onChange={v=>updateRuntime("afr",v)} min={8} max={20} step={0.1} display={`${fmt(runtime.afr,1)} · λ ${fmt(runtime.afr/14.7,2)}`} />
-                  <LabeledSlider label="Ignition advance" value={runtime.ignitionDeg} onChange={v=>updateRuntime("ignitionDeg",v)} min={0} max={45} step={1} display={`${fmt(runtime.ignitionDeg)}° BTDC`} />
-                  <LabeledSlider label="Throttle" value={runtime.throttle * 100} onChange={(v) => updateRuntime("throttle", v / 100)} min={0} max={100} display={`${fmt(runtime.throttle * 100, 0)} %`} />
-                  <div className="grid grid-cols-2 gap-3">
-                    <Button className={UI.buttonPrimary} onClick={() => setRunning((v) => !v)}>
-                      {running ? <Pause className="mr-2 h-4 w-4" /> : <Play className="mr-2 h-4 w-4" />} {running ? "Pause sim" : "Resume sim"}
-                    </Button>
 
-                  </div>
-                  <div className="grid grid-cols-2 gap-3">
-                    <Button className={UI.buttonOutline} variant="outline" onClick={() => {
-                      setGraphMode((currentMode) => {
-                        const nextMode = currentMode === "live" ? "dyno" : "live";
-                        if (nextMode === "live") {
-                          setSweepRunning(false);
-                          lastLiveTraceSampleRef.current = 0; liveSimulationTimeRef.current = 0;
-                          setLiveTrace([]);
-                          setRuntime((prev) => ({ ...prev, rpm: clamp(prev.rpm, resolveIdleRpm(config), config.redline - 25) }));
-                        } else {
-                          setSweepRunning(false);
-                          setSweepCursor((config.applicationType!=='car'?resolveIdleRpm(config):Math.max(1200, resolveIdleRpm(config))));
-                        }
-                        return nextMode;
-                      });
-                    }}>
-                      <Activity className="mr-2 h-4 w-4" /> Graph: {graphMode === "live" ? "Live trace" : "Dyno curve"}
-                    </Button>
-                    <Button className={UI.buttonOutline} variant="outline" onClick={() => { lastLiveTraceSampleRef.current = 0; liveSimulationTimeRef.current = 0; setRuntime({ ...defaultRuntime, rpm: resolveIdleRpm(config) }); setLiveThrottleTarget(defaultRuntime.throttle); setLiveTrace([]); setSweepCursor(config.applicationType==='car'?1200:resolveIdleRpm(config)); setSweepRunning(false); }}>
-                      <RotateCcw className="mr-2 h-4 w-4" /> Reset
-                    </Button>
-                  </div>
-                  <div className="grid grid-cols-2 gap-3">
-                    <Button className={UI.buttonOutline} variant="outline" onClick={exportConfigFile}>Export JSON</Button>
-                    <Button className={UI.buttonOutline} variant="outline" onClick={copyConfigJson}>Copy JSON</Button>
-                  </div>
-                  {copyStatusText ? <div className="text-xs text-slate-300">{copyStatusText}</div> : null}
+            <label className="importer">Import setup from JSON<input type="file" accept=".json,application/json" onChange={e=>{const f=e.target.files?.[0];if(f)void importSetup(f);e.target.value=''}}/></label>
+            <p role="status">{message}</p>
+          </>}
+          {tab==='details'&&<div className="specs">
+            <EngineInfoBar config={config} point={animationPoint}/>
+                            {activeCalibration && <details className="rounded-xl border border-sky-500/30 p-3 text-sm text-slate-300"><summary className="cursor-pointer text-sky-300">Calibration evidence · {activeCalibration.evidence==='dyno-chart'?'Digitised dyno curve':'Published ratings only'}</summary><p className="mt-3">{activeCalibration.variant}. {activeCalibration.note}</p><p className="mt-2 text-xs text-slate-400">Fixed charge-flow correction fitted at 20°C, sea level, 45% humidity; this normalisation is assumed, not a reconstruction of the source test conditions. Rating-only profiles use an inferred charge-flow curve constrained by published peak power, torque and RPM. This is a fit assumption, not a measured curve. Chart profiles interpolate their measured anchors. Outside the fitted range the endpoint correction is held. Hardware and environment changes remain predictions. Matching fitted anchors is not independent validation.</p><a className="mt-2 block text-sky-400" href={activeCalibration.source} target="_blank" rel="noreferrer">{activeCalibration.sourceLabel} ↗</a>{ratedTorque && ratedPower && <div className="mt-3 overflow-x-auto"><p className="mb-2 text-xs text-slate-400">Peak comparison · current hardware and test conditions. Matching these ratings is calibration, not independent validation.</p><table className="w-full text-xs"><thead><tr><th>Peak</th><th>Published</th><th>Current model</th><th>Error</th></tr></thead><tbody><tr><td>Power</td><td>{fmt(ratedHp,1)} hp @ {ratedPower.rpm}</td><td>{fmt(peakHp.brakeHp,1)} hp @ {peakHp.rpm}</td><td>{fmt((peakHp.brakeHp/ratedHp-1)*100,1)}%</td></tr><tr><td>Torque</td><td>{fmt(ratedTorque.torqueNm,1)} Nm @ {ratedTorque.rpm}</td><td>{fmt(peakTq.torqueLbFt*1.3558179483314004,1)} Nm @ {peakTq.rpm}</td><td>{fmt((peakTq.torqueLbFt*1.3558179483314004/ratedTorque.torqueNm-1)*100,1)}%</td></tr></tbody></table></div>}<div className="mt-3 overflow-x-auto"><table className="w-full text-xs"><thead><tr><th>RPM</th><th>Reference Nm</th><th>Current model Nm</th><th>Evidence</th></tr></thead><tbody>{activeCalibration.points.map(p=><tr key={p.rpm}><td>{p.rpm}</td><td>{fmt(p.torqueNm,1)}</td><td>{fmt(solveDynoPoint(config,p.rpm).torqueLbFt*1.3558179483314004,1)}</td><td>{p.validationOnly?'Chart holdout':p.basis}</td></tr>)}</tbody></table></div><p className="mt-2 text-xs text-slate-400">{activeCalibration.evidence==='dyno-chart'?'Chart reading tolerance approximately ±4%.':'Stock peaks are constrained to published maxima. Curve shape between ratings and modified-engine output remain unvalidated predictions.'}</p></details>}
+                {activeMap && config.induction==='turbo' && <div className="rounded-xl border border-slate-700 p-3 text-sm"><div>{activeMap.name} · {displayedPoint.compressorMapStatus==='sampled'?'Inside sampled efficiency region':'Generic efficiency fallback'}</div><p className="text-xs text-slate-400">Corrected flow {fmt(displayedPoint.correctedAirLbMin,1)} lb/min · pressure ratio {fmt(displayedPoint.pr,2)} · compressor efficiency {fmt(displayedPoint.compressorEff*100,1)}%. Garrett reference: 545°R / 13.95 psia. Coarse interior efficiency samples only, approximately ±3 percentage points; no surge, choke, speed or turbine validation.</p><a className="text-xs text-sky-400" href={activeMap.image} target="_blank" rel="noreferrer">Open original manufacturer compressor map ↗</a></div>}
 
-                </div>
-              )}
+            <h3>Full-load estimates</h3>
+            <Detail label="Peak horsepower" value={fmt(peakHp.brakeHp)+' hp'} sub={displayRpm(peakHp.rpm)}/>
+            <Detail label="Peak torque" value={fmt(peakTq.torqueLbFt)+' lb-ft'} sub={displayRpm(peakTq.rpm)}/>
+            <Detail label="Peak boost" value={fmt(peakBoost.boostPsi,1)+' psi'} sub={displayRpm(peakBoost.rpm)}/>
+                          <Detail label="Peak airflow" value={`${fmt(peakAirflow.airLbMin, 1)} lb/min`} />
+              <Detail label="Peak injector" value={`${fmt(peakInjector.injectorCc)} cc/min`} />
+              <Detail label="VE @ peak power" value={`${fmt(peakHp.ve * 100)} %`} />
+              <Detail label="Compressor eff" value={`${fmt(peakHp.compressorEff * 100, 1)} %`} />
+              <Detail label="Charge temp @ peak" value={`${fmt(peakHp.chargeTempC, 1)} °C`} />
+              <Detail label="Density @ peak power" value={fmt(peakHp.densityRatio, 2)} />
+              <Detail label="MAP @ peak power" value={`${fmt(peakHp.mapKpa, 0)} kPa`} />
+              <Detail label="Target AFR @ peak" value={fmt(peakHp.targetAfr, 1)} />
+              <Detail label="Fuel flow @ peak" value={`${fmt(peakHp.fuelFlowKgHr,1)} kg/h`} />
+              <Detail label="Brake efficiency @ peak" value={`${fmt(peakHp.brakeThermalEfficiency*100,1)} %`} />
 
-              {tab === "engine" && (
+            <h3>{load} · {displayRpm(now.rpm)}</h3>
+            <Detail label="Pressure ratio" value={fmt(now.pr,2)}/>
+            <Detail label="BMEP" value={fmt(now.bmepPsi)+' psi'}/>
+            <Detail label="Intercooler efficiency" value={fmt(intercoolerEffectiveness(config.intercoolerType,config.icCoreSize,config.vehicleSpeedKph)*100)+'%'}/>
+          </div>}
+          {tab==='engine'&&<>
+                            {config.applicationType==='boat'&&<div className="grid gap-3 rounded-xl border border-slate-700 p-3"><h3 className="text-sm font-semibold">Marine installation</h3>
+                  <label className="text-sm">Operating cycle<select aria-label="Marine operating cycle" className={UI.select} value={config.engineCycle??'four'} onChange={e=>updateConfig('engineCycle',e.target.value as SimConfig['engineCycle'])}><option value="four">Four-stroke</option><option value="two">Two-stroke</option></select></label>
+                  <label className="text-sm">Exhaust cooling<select aria-label="Marine exhaust cooling" className={UI.select} value={config.marineExhaust??'wet'} onChange={e=>updateConfig('marineExhaust',e.target.value as SimConfig['marineExhaust'])}><option value="wet">Wet exhaust · water-cooled discharge</option><option value="dry">Dry exhaust</option></select></label>
+                  <label className="text-sm">Exhaust outlet<select aria-label="Marine exhaust outlet" className={UI.select} value={config.marineOutlet??'above'} onChange={e=>updateConfig('marineOutlet',e.target.value as SimConfig['marineOutlet'])}><option value="above">Above water</option><option value="submerged">Submerged outlet</option></select></label>
+                  {engineLayouts[config.engineLayout].cylinders===2&&<label className="text-sm">Twin firing<select aria-label="Marine twin firing" className={UI.select} value={config.marineFiring??'even'} onChange={e=>updateConfig('marineFiring',e.target.value as SimConfig['marineFiring'])}><option value="even">Evenly spaced</option><option value="paired">Simultaneous pair</option><option value="uneven_twin">180° / 540° · four-stroke</option></select></label>}
+                  <LabeledSlider label="Engine enclosure" value={config.marineEnclosure??.4} min={0} max={1} step={.05} onChange={v=>updateConfig('marineEnclosure',v)} display={`${fmt((config.marineEnclosure??.4)*100)} %`} />
+                  <LabeledSlider label="Propeller load" value={config.marinePropLoad??1} min={0} max={1.5} step={.05} onChange={v=>updateConfig('marinePropLoad',v)} display={`${fmt((config.marinePropLoad??1)*100)} % · Drive mode`} />
+                  <p className="text-xs text-slate-400">Wet exhaust and outlet depth shape the exhaust sound; enclosure muffles intake and machinery. Edit silencers and pipe lengths under Sound. In Drive, propeller resistance rises with RPM squared; 100% matches the reference engine at rated RPM. These installations are illustrative: water effects are acoustic approximations, with no hull, cavitation or boat-speed prediction. Hot-bulb and paraffin examples represent warm operation; their fuel thermodynamics are approximate.</p>
+                </div>}
+
+                            {config.applicationType==='plane' && <div className="grid gap-3 rounded-xl border border-slate-700 p-3"><h3 className="text-sm font-semibold">Propeller & aircraft sound</h3><label className="text-sm">Exhaust installation<select aria-label="Aircraft exhaust installation" className={UI.select} value={config.planeExhaust??'stubs'} onChange={e=>updateConfig('planeExhaust',e.target.value as SimConfig['planeExhaust'])}><option value="stubs">Individual short exhaust stubs</option><option value="collector">Collector and tailpipe</option></select></label><label className="text-sm"><input type="checkbox" checked={config.sleeveValves??false} onChange={e=>updateConfig('sleeveValves',e.target.checked)}/> Sleeve valves · reduced poppet-valve tick</label><p className="text-xs text-slate-400">Editable example installation. Prop RPM = engine RPM × reduction ratio. Propeller sound includes blade passage pulses and tip-speed noise.</p><label className="text-sm"><input type="checkbox" checked={config.propellerEnabled!==false} onChange={e=>updateConfig('propellerEnabled',e.target.checked)}/> Propeller sound</label>
+                  <LabeledSlider label="Propeller blades" value={config.propellerBlades??2} min={2} max={4} step={1} onChange={v=>updateConfig('propellerBlades',v)} display={`${config.propellerBlades??2}`} />
+                  <LabeledSlider label="Propeller reduction ratio" value={config.propellerRatio??1} min={.25} max={1} step={.01} onChange={v=>updateConfig('propellerRatio',v)} display={`${fmt(config.propellerRatio??1,2)} · ${fmt(displayedPoint.rpm*(config.propellerRatio??1))} prop RPM`} />
+                  <LabeledSlider label="Propeller diameter" value={config.propellerDiameterM??2} min={.8} max={4.5} step={.05} onChange={v=>updateConfig('propellerDiameterM',v)} display={`${fmt(config.propellerDiameterM??2,2)} m · estimated`} />
+                  <label className="grid gap-1 text-sm">Starter drive
+                    <select className="rounded bg-slate-800 p-2" value={config.starterType??'auto'} onChange={e=>updateConfig('starterType',e.target.value as 'auto'|'electric'|'inertia')}>
+                      <option value="auto">Factory starter</option><option value="electric">Electric geared motor</option><option value="inertia">Inertia flywheel</option>
+                    </select>
+                  </label>
+                  <LabeledSlider label="Propeller loudness" value={config.propellerLoudness??.6} min={0} max={1.5} step={.05} onChange={v=>updateConfig('propellerLoudness',v)} display={`${fmt((config.propellerLoudness??.6)*100)} %`} />
+                  {config.engineLayout==='rotary9'&&<label className="text-sm"><input type="checkbox" checked={config.rotaryBlip??false} onChange={e=>updateConfig('rotaryBlip',e.target.checked)}/> Hold ignition cut / blip · combustion stops, propeller coasts at simulated RPM</label>}
+                  <p className="text-xs text-slate-400">Use Drive for throttle control, Test setup for altitude, and Sound for microphone position. The rotary ignition cut also removes combustion torque; full historical rotary controls and gyroscopic flight dynamics are not simulated.</p>
+                </div>}
+
+          </>}
+                        {tab === "engine" && (
                 <div className="grid gap-4">
                   {activeCalibration && <label className="flex items-center gap-2 text-sm text-slate-300"><input type="checkbox" checked={config.calibrationEnabled!==false} onChange={e=>updateConfig('calibrationEnabled',e.target.checked)} />Use source-based engine calibration</label>}
                   <div className="rounded-2xl border border-slate-700/60 bg-slate-900/70 p-4 grid gap-4">
@@ -2042,17 +2166,7 @@ export default function EngineSimulatorV2() {
                         </SelectContent>
                       </Select>
                     </div>
-                    <div className="grid gap-2">
-                      <div className="text-sm text-slate-300">Induction</div>
-                      <Select value={config.induction} onValueChange={(v: InductionType) => updateConfig("induction", v)}>
-                        <SelectTrigger className={UI.select}><SelectValue /></SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="na">Naturally aspirated</SelectItem>
-                          <SelectItem value="turbo">Turbocharged</SelectItem>
-                          <SelectItem value="supercharger">Supercharged</SelectItem>
-                        </SelectContent>
-                      </Select>
-                    </div>
+                    <button className="jump" onClick={()=>openPanel('induction')}>Induction · {config.induction==='na'?'Naturally aspirated':config.induction==='turbo'?'Turbocharged':'Supercharged'}  ›</button>
                     <LabeledSlider label="Bore" value={config.bore} onChange={(v) => updateConfig("bore", v)} min={config.applicationType==='boat'?30:60} max={config.applicationType!=='car'?250:110} step={0.1} display={`${fmt(config.bore, 1)} mm`} />
                     <LabeledSlider label="Stroke" value={config.stroke} onChange={(v) => updateConfig("stroke", v)} min={config.applicationType==='boat'?30:60} max={config.applicationType!=='car'?300:115} step={0.1} display={`${fmt(config.stroke, 1)} mm`} />
                     <LabeledSlider label="Compression ratio" value={config.compressionRatio} onChange={(v) => updateConfig("compressionRatio", v)} min={config.applicationType!=='car'?3.5:7.5} max={14} step={0.1} display={`${fmt(config.compressionRatio, 1)} : 1`} />
@@ -2070,9 +2184,7 @@ export default function EngineSimulatorV2() {
                     ) : null}
                   </div>
 
-                  <div className="rounded-2xl border border-slate-700/60 bg-slate-900/70 p-4 grid gap-4">
-                    <div className="text-sm font-semibold text-slate-200">Head and valvetrain</div>
-                    <div className="grid gap-2">
+<details className="fold"><summary>Head and valvetrain</summary><div className="grid gap-4 mt-4">                    <div className="grid gap-2">
                       <div className="text-sm text-slate-300">Valves per cylinder</div>
                       <Select value={String(config.valvesPerCylinder)} onValueChange={(v) => updateConfig("valvesPerCylinder", Number(v) as 1 | 2 | 3 | 4 | 5)}>
                         <SelectTrigger className={UI.select}><SelectValue /></SelectTrigger>
@@ -2119,11 +2231,9 @@ export default function EngineSimulatorV2() {
                       </Select>
                     </div>
                     {config.liftSystem !== "none" ? <LabeledSlider label="Lift switch rpm" value={config.liftSwitchRpm} onChange={(v) => updateConfig("liftSwitchRpm", v)} min={3500} max={8500} step={50} display={`${fmt(config.liftSwitchRpm, 0)} rpm`} /> : null}
-                  </div>
+</div></details>
 
-                  <div className="rounded-2xl border border-slate-700/60 bg-slate-900/70 p-4 grid gap-4">
-                    <div className="text-sm font-semibold text-slate-200">Intake, fuel and exhaust</div>
-                    <div className="grid gap-2">
+<details className="fold"><summary>Intake, fuel and exhaust</summary><div className="grid gap-4 mt-4">                    <div className="grid gap-2">
                       <div className="text-sm text-slate-300">Intake type</div>
                       <Select value={config.intakeType} onValueChange={(v: IntakeType) => updateConfig("intakeType", v)}>
                         <SelectTrigger className={UI.select}><SelectValue /></SelectTrigger>
@@ -2214,7 +2324,7 @@ export default function EngineSimulatorV2() {
                     <LabeledSlider label="Exhaust flow trim" value={config.exhaustFlow * 100} onChange={(v) => updateConfig("exhaustFlow", v / 100)} min={0} max={100} display={`${fmt(config.exhaustFlow * 100, 0)} %`} />
                     <LabeledSlider label="Top-end flow bias" value={config.topEndFlowBias * 100} onChange={(v) => updateConfig("topEndFlowBias", v / 100)} min={0} max={100} display={`${fmt(config.topEndFlowBias * 100, 0)} %`} />
                     <LabeledSlider label="RPM cutoff" value={config.redline} onChange={(v) => updateConfig("redline", v)} min={config.applicationType==='boat'?200:config.applicationType==='plane'?1000:4000} max={config.applicationType!=='car'?4500:18000} step={config.applicationType==='boat'?25:100} display={`${fmt(config.redline, 0)} rpm`} />
-                  </div>
+</div></details>
                 </div>
               )}
 
@@ -2256,7 +2366,9 @@ export default function EngineSimulatorV2() {
                             </SelectContent>
                           </Select>
                         </div>
-                        <div className="grid gap-2 sm:grid-cols-2">
+                      <LabeledSlider label="Boost control" value={config.boostControl * 100} onChange={(v) => updateConfig("boostControl", v / 100)} min={0} max={100} display={`${fmt(config.boostControl * 100, 0)} %`} />
+                        <LabeledSlider label="Wastegate spring" value={config.wastegateBasePsi} onChange={(v) => updateConfig("wastegateBasePsi", v)} min={3} max={20} step={0.5} display={`${fmt(config.wastegateBasePsi, 1)} psi`} />
+<details className="fold"><summary>Turbo hardware and spool</summary><div className="grid gap-4 mt-4">                        <div className="grid gap-2 sm:grid-cols-2">
                           <div className="grid gap-2">
                             <div className="text-sm text-slate-300">Bearing type</div>
                             <Select value={config.turboBearing} onValueChange={(v: TurboBearing) => updateConfig("turboBearing", v)}>
@@ -2285,8 +2397,6 @@ export default function EngineSimulatorV2() {
                         </select>
                       </label>
                       {activeMap && <div className="text-xs text-slate-400">Manual efficiency samples, approximately ±3 percentage points. Outside the sampled interior, the generic model is used. This does not verify surge, choke, shaft speed or turbine matching. <a className="text-sky-400" href={activeMap.source} target="_blank" rel="noreferrer">Manufacturer map ↗</a></div>}
-                      <LabeledSlider label="Boost control" value={config.boostControl * 100} onChange={(v) => updateConfig("boostControl", v / 100)} min={0} max={100} display={`${fmt(config.boostControl * 100, 0)} %`} />
-                        <LabeledSlider label="Wastegate spring" value={config.wastegateBasePsi} onChange={(v) => updateConfig("wastegateBasePsi", v)} min={3} max={20} step={0.5} display={`${fmt(config.wastegateBasePsi, 1)} psi`} />
                         {config.applicationType==='car'&&<LabeledSlider label="Charge pipe volume per turbo" value={config.chargePipeL??(config.intercoolerType==='large_fmic'?6.2:3.4)}
                           min={1} max={14} step={.2} onChange={v=>updateConfig('chargePipeL',v)} display={fmt(config.chargePipeL??(config.intercoolerType==='large_fmic'?6.2:3.4),1)+' L'} />}
                         <label className="text-sm">Parallel turbo count<select aria-label="Parallel turbo count" className={UI.select} value={config.turboCount??1} onChange={e=>updateConfig('turboCount',Number(e.target.value))}><option value="1">One · default assumption</option><option value="2">Two parallel turbos</option></select></label>
@@ -2307,6 +2417,7 @@ export default function EngineSimulatorV2() {
                           </Select>
                         </div>
                         <LabeledSlider label="Anti-surge control" value={config.antiSurge * 100} onChange={(v) => updateConfig("antiSurge", v / 100)} min={0} max={100} display={`${fmt(config.antiSurge * 100, 0)} %`} />
+</div></details>
                       </>
                     )}
                     {config.induction === "supercharger" && (
@@ -2324,7 +2435,7 @@ export default function EngineSimulatorV2() {
                         <LabeledSlider label="Supercharger boost cap" value={config.scBoostCap} onChange={(v) => updateConfig("scBoostCap", v)} min={3} max={20} step={0.5} display={`${fmt(config.scBoostCap, 1)} psi`} />
                       </>
                     )}
-                    <div className="grid gap-2">
+{config.induction!=="na" && <>                    <div className="grid gap-2">
                       <div className="text-sm text-slate-300">Intercooler type</div>
                       <Select value={config.intercoolerType} onValueChange={(v: IntercoolerType) => updateConfig("intercoolerType", v)}>
                         <SelectTrigger className={UI.select}><SelectValue /></SelectTrigger>
@@ -2338,7 +2449,7 @@ export default function EngineSimulatorV2() {
                       </Select>
                     </div>
                     <LabeledSlider label="Intercooler core size" value={config.icCoreSize * 100} onChange={(v) => updateConfig("icCoreSize", v / 100)} min={20} max={100} display={`${fmt(config.icCoreSize * 100, 0)} %`} />
-                  </div>
+</>}                  </div>
                 </div>
               )}
 
@@ -2355,8 +2466,17 @@ export default function EngineSimulatorV2() {
                 </div>
               )}
 
-              {tab === "audio" && (
+
+                        {tab === "audio" && (
                 <div className="grid gap-4">
+                <div className="flex flex-wrap items-end gap-2">
+                  <label className="grid flex-1 gap-1 text-xs text-slate-300">Listener
+                    <select className="rounded bg-slate-800 p-2 text-sm" value={config.micPosition} onChange={e=>updateConfig('micPosition',e.target.value as MicPosition)}>
+                      {Object.entries(listenerLabels).filter(([k])=>k!=='roadside'&&k!=='runway'||k===(config.applicationType==='plane'?'runway':config.applicationType==='car'?'roadside':'')).map(([k,v])=><option key={k} value={k}>{v}</option>)}
+                    </select>
+                  </label>
+                  {config.applicationType!=='boat'&&<Button className={UI.buttonPrimary} onClick={async()=>{if(!await ensureAudio())return;setAudioEnabled(true);setRunning(true);setSweepRunning(false);setGraphMode('live');updateConfig('micPosition',config.applicationType==='plane'?'runway':'roadside');setPassSerial(n=>n+1);setInspect(false);closePanel()}}>{config.applicationType==='plane'?'Fly past':'Drive past'}</Button>}
+                </div>
                   <div className="rounded-xl border border-sky-500/30 p-3 text-sm">
                     <label htmlFor="audio-model" className="block mb-2 text-slate-300">Sound model</label>
                     <select id="audio-model" aria-label="Sound model" className={UI.select} value={config.audioModel??'gas-v3'} onChange={e=>updateConfig('audioModel',e.target.value as NonNullable<SimConfig['audioModel']>)}>
@@ -2377,7 +2497,7 @@ export default function EngineSimulatorV2() {
                         const preset=presets.find(p=>p.name===name);
                         if(!preset)return;
                         applyPreset(preset);
-                        setConfig(current=>({...current,audioModel:config.audioModel==='legacy'?'acoustic':config.audioModel}));
+                        if(config.audioModel==='legacy')commitConfig(current=>({...current,audioModel:'acoustic'}));
                       }}>Try {label}</Button>)}
                     </div>}
                     <details className="mt-3 text-xs text-slate-300"><summary className="cursor-pointer">Documented comparison setups · AGU / B204L / S14</summary>
@@ -2480,110 +2600,16 @@ export default function EngineSimulatorV2() {
                   </div>
                 </div>
               )}
-            </CardContent>
-          </Card>
 
-          <div className="grid min-w-0 gap-6">
-            <React.Suspense fallback={<div className="rounded-2xl border border-slate-700 bg-slate-900 p-8 text-sm text-slate-400">Building engine workspace…</div>}>
-              <EngineWorkspace config={config} rpm={animationPoint.rpm} shaftSignal={animationPoint.shaftSignal} point={animationPoint} throttle={graphMode === "dyno" && sweepRunning ? 1 : runtime.throttle} running={running} startCommand={startCommand} onToggleRunning={() => { setRunning(value => !value); if (running) setSweepRunning(false); }} />
-            </React.Suspense>
-            <Card className={UI.card}>
-              <CardHeader>
-                <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
-                  <CardTitle className={UI.title}>{graphPage === "power" ? "Dyno Graph" : "Diagnostics Graph"}</CardTitle>
-                  <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-                    <div className="grid grid-cols-2 gap-2">
-                      <Button type="button" variant="outline" className={graphPage === "power" ? UI.buttonPrimary : UI.buttonOutline} onClick={() => setGraphPage("power")}>Power</Button>
-                      <Button type="button" variant="outline" className={graphPage === "diagnostics" ? UI.buttonPrimary : UI.buttonOutline} onClick={() => setGraphPage("diagnostics")}>Diagnostics</Button>
-                    </div>
-                    {graphPage === "diagnostics" ? (
-                      <div className="grid grid-cols-2 gap-2">
-                        <Select value={diagLeftMetric} onValueChange={(v: DiagnosticMetricKey) => setDiagLeftMetric(v)}>
-                          <SelectTrigger className={`${UI.select} w-[150px]`}><SelectValue /></SelectTrigger>
-                          <SelectContent>
-                            {Object.entries(diagnosticMetricMeta).map(([key, meta]) => <SelectItem key={key} value={key}>{meta.label}</SelectItem>)}
-                          </SelectContent>
-                        </Select>
-                        <Select value={diagRightMetric} onValueChange={(v: DiagnosticMetricKey) => setDiagRightMetric(v)}>
-                          <SelectTrigger className={`${UI.select} w-[150px]`}><SelectValue /></SelectTrigger>
-                          <SelectContent>
-                            {Object.entries(diagnosticMetricMeta).filter(([key]) => key !== diagLeftMetric).map(([key, meta]) => <SelectItem key={key} value={key}>{meta.label}</SelectItem>)}
-                          </SelectContent>
-                        </Select>
-                      </div>
-                    ) : null}
-                  </div>
-                </div>
-              </CardHeader>
-              <CardContent className="grid gap-5">
-                <EngineInfoBar config={config} point={displayedPoint} />
-                {activeCalibration && <details className="rounded-xl border border-sky-500/30 p-3 text-sm text-slate-300"><summary className="cursor-pointer text-sky-300">Calibration evidence · {activeCalibration.evidence==='dyno-chart'?'Digitised dyno curve':'Published ratings only'}</summary><p className="mt-3">{activeCalibration.variant}. {activeCalibration.note}</p><p className="mt-2 text-xs text-slate-400">Fixed charge-flow correction fitted at 20°C, sea level, 45% humidity; this normalisation is assumed, not a reconstruction of the source test conditions. Rating-only profiles use an inferred charge-flow curve constrained by published peak power, torque and RPM. This is a fit assumption, not a measured curve. Chart profiles interpolate their measured anchors. Outside the fitted range the endpoint correction is held. Hardware and environment changes remain predictions. Matching fitted anchors is not independent validation.</p><a className="mt-2 block text-sky-400" href={activeCalibration.source} target="_blank" rel="noreferrer">{activeCalibration.sourceLabel} ↗</a>{ratedTorque && ratedPower && <div className="mt-3 overflow-x-auto"><p className="mb-2 text-xs text-slate-400">Peak comparison · current hardware and test conditions. Matching these ratings is calibration, not independent validation.</p><table className="w-full text-xs"><thead><tr><th>Peak</th><th>Published</th><th>Current model</th><th>Error</th></tr></thead><tbody><tr><td>Power</td><td>{fmt(ratedHp,1)} hp @ {ratedPower.rpm}</td><td>{fmt(peakHp.brakeHp,1)} hp @ {peakHp.rpm}</td><td>{fmt((peakHp.brakeHp/ratedHp-1)*100,1)}%</td></tr><tr><td>Torque</td><td>{fmt(ratedTorque.torqueNm,1)} Nm @ {ratedTorque.rpm}</td><td>{fmt(peakTq.torqueLbFt*1.3558179483314004,1)} Nm @ {peakTq.rpm}</td><td>{fmt((peakTq.torqueLbFt*1.3558179483314004/ratedTorque.torqueNm-1)*100,1)}%</td></tr></tbody></table></div>}<div className="mt-3 overflow-x-auto"><table className="w-full text-xs"><thead><tr><th>RPM</th><th>Reference Nm</th><th>Current model Nm</th><th>Evidence</th></tr></thead><tbody>{activeCalibration.points.map(p=><tr key={p.rpm}><td>{p.rpm}</td><td>{fmt(p.torqueNm,1)}</td><td>{fmt(solveDynoPoint(config,p.rpm).torqueLbFt*1.3558179483314004,1)}</td><td>{p.validationOnly?'Chart holdout':p.basis}</td></tr>)}</tbody></table></div><p className="mt-2 text-xs text-slate-400">{activeCalibration.evidence==='dyno-chart'?'Chart reading tolerance approximately ±4%.':'Stock peaks are constrained to published maxima. Curve shape between ratings and modified-engine output remain unvalidated predictions.'}</p></details>}
-                {activeMap && config.induction==='turbo' && <div className="rounded-xl border border-slate-700 p-3 text-sm"><div>{activeMap.name} · {displayedPoint.compressorMapStatus==='sampled'?'Inside sampled efficiency region':'Generic efficiency fallback'}</div><p className="text-xs text-slate-400">Corrected flow per compressor {fmt(displayedPoint.correctedAirLbMin,1)} lb/min · pressure ratio {fmt(displayedPoint.pr,2)} · compressor efficiency {fmt(displayedPoint.compressorEff*100,1)}%. Garrett reference: 545°R / 13.95 psia. Coarse interior efficiency samples only, approximately ±3 percentage points; no surge, choke, speed or turbine validation.</p><a className="text-xs text-sky-400" href={activeMap.image} target="_blank" rel="noreferrer">Open original manufacturer compressor map ↗</a></div>}
-
-                                <div className="h-[500px] w-full">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <LineChart data={chartData} margin={{ top: 20, right: 18, left: 10, bottom: 8 }}>
-                      <CartesianGrid stroke="#273449" strokeDasharray="3 3" />
-                      <XAxis
-                        dataKey={graphMode === "dyno" ? "rpm" : "time"}
-                        allowDataOverflow
-                        type="number"
-                        domain={graphMode === "dyno" ? [(config.applicationType!=='car'?resolveIdleRpm(config):Math.max(1200, resolveIdleRpm(config))), config.redline] : [liveTimeStart, Math.max(5, lastLiveTime)]}
-                        tick={{ fill: "#cbd5e1", fontSize: 12 }}
-                        tickFormatter={(value) => graphMode === "dyno" ? `${Math.round(value)}` : `${Number(value).toFixed(1)}s`}
-                      />
-                      <YAxis yAxisId="left" domain={graphPage === "power" ? [graphMode === "live" ? Math.floor(minLeftAxis/25)*25 : 0, maxLeftAxis] : [0, diagLeftMax]} tick={{ fill: "#cbd5e1", fontSize: 12 }} />
-                      <YAxis yAxisId="right" orientation="right" domain={graphPage === "power" ? [0, maxRightAxis] : [0, diagRightMax]} tick={{ fill: "#cbd5e1", fontSize: 12 }} />
-                      <Tooltip content={<CustomTooltip graphPage={graphPage} />} />
-                      <Legend wrapperStyle={{ color: "#e2e8f0" }} />
-                      {graphMode === "dyno" ? <ReferenceLine x={sweepCursor} stroke="#cbd5e1" strokeDasharray="6 6" /> : null}
-                      {graphPage === "power" ? (
-                        <>
-                          <Line yAxisId="left" type="monotone" dataKey="brakeHp" name="HP" stroke="#3b82f6" strokeWidth={3} dot={false} isAnimationActive={false} />
-                          <Line yAxisId="left" type="monotone" dataKey="torqueLbFt" name="Torque" stroke="#ef4444" strokeWidth={3} dot={false} isAnimationActive={false} />
-                          <Line yAxisId="right" type="monotone" dataKey="boostPsi" name="Boost psi" stroke="#22c55e" strokeWidth={3} dot={false} isAnimationActive={false} />
-                        </>
-                      ) : (
-                        <>
-                          <Line yAxisId="left" type="monotone" dataKey={diagLeftMetric} name={diagnosticMetricMeta[diagLeftMetric].label} stroke={diagnosticMetricMeta[diagLeftMetric].color} strokeWidth={3} dot={false} isAnimationActive={false} />
-                          <Line yAxisId="right" type="monotone" dataKey={diagRightMetric} name={diagnosticMetricMeta[diagRightMetric].label} stroke={diagnosticMetricMeta[diagRightMetric].color} strokeWidth={3} dot={false} isAnimationActive={false} />
-                        </>
-                      )}
-                    </LineChart>
-                  </ResponsiveContainer>
-                </div>
-
-                <div className="grid gap-3 md:grid-cols-4">
-                  <MetricCard label="RPM" value={`${fmt(displayedPoint.rpm)} rpm`} sub={graphMode === "dyno" ? (sweepRunning ? "Dyno sweep" : "Reference point") : "Loaded run"} />
-                  <MetricCard label="Boost" value={`${fmt(displayedPoint.boostPsi, 1)} psi`} sub={`PR ${fmt(displayedPoint.pr, 2)}`} />
-                  <MetricCard label="Torque" value={`${fmt(displayedPoint.torqueLbFt)} lb-ft`} sub={`${fmt(displayedPoint.brakeHp)} hp · BMEP ${fmt(displayedPoint.bmepPsi)} psi`} />
-                  <MetricCard label={graphPage === "power" ? "Charge temp" : diagnosticMetricMeta[diagLeftMetric].label} value={graphPage === "power" ? `${fmt(displayedPoint.chargeTempC, 1)} °C` : diagnosticMetricMeta[diagLeftMetric].formatter(displayedMetrics[diagLeftMetric])} sub={graphPage === "power" ? `IC eff ${fmt(intercoolerEffectiveness(config.intercoolerType, config.icCoreSize, config.vehicleSpeedKph) * 100)}%` : `Right axis ${diagnosticMetricMeta[diagRightMetric].label}`} />
-                </div>
-
-                <div className="grid gap-3 md:grid-cols-4">
-                  <MetricCard label="Peak horsepower" value={`${fmt(peakHp.brakeHp)} hp`} sub={`${fmt(peakHp.rpm)} rpm`} />
-                  <MetricCard label="Peak torque" value={`${fmt(peakTq.torqueLbFt)} lb-ft`} sub={`${fmt(peakTq.rpm)} rpm`} />
-                  <MetricCard label="Peak boost" value={`${fmt(peakBoost.boostPsi, 1)} psi`} sub={`${fmt(peakBoost.rpm)} rpm`} />
-                  <MetricCard label="Valvetrain ceiling" value={`${fmt(valvetrainCeiling(config))} rpm`} sub={`Graph cutoff ${fmt(config.redline)} rpm`} />
-                </div>
-              </CardContent>
-            </Card>
-
-            <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-              <MetricCard label="Peak airflow" value={`${fmt(peakAirflow.airLbMin, 1)} lb/min`} />
-              <MetricCard label="Peak injector" value={`${fmt(peakInjector.injectorCc)} cc/min`} />
-              <MetricCard label="VE @ peak power" value={`${fmt(peakHp.ve * 100)} %`} />
-              <MetricCard label="Compressor eff" value={`${fmt(peakHp.compressorEff * 100, 1)} %`} />
-              <MetricCard label="Charge temp @ peak" value={`${fmt(peakHp.chargeTempC, 1)} °C`} />
-              <MetricCard label="Density @ peak power" value={fmt(peakHp.densityRatio, 2)} />
-              <MetricCard label="MAP @ peak power" value={`${fmt(peakHp.mapKpa, 0)} kPa`} />
-              <MetricCard label="Target AFR @ peak" value={fmt(peakHp.targetAfr, 1)} />
-              <MetricCard label="Fuel flow @ peak" value={`${fmt(peakHp.fuelFlowKgHr,1)} kg/h`} />
-              <MetricCard label="Brake efficiency @ peak" value={`${fmt(peakHp.brakeThermalEfficiency*100,1)} %`} />
-            </div>
-          </div>
         </div>
-      </div>
-    </div>
-  );
+      </aside>}
+    </main>
+  </div>;
+}
+
+function Stat({label,value,unit,sub,colour}:{label:string;value:string;unit:string;sub:string;colour?:string}){
+  return <div className="stat"><span>{label}</span><strong style={{color:colour}}>{value} <em>{unit}</em></strong><small title={sub}>{sub}</small></div>
+}
+function Detail({label,value,sub}:{label:string;value:string;sub?:string}){
+  return <div className="detail"><span>{label}</span><b>{value} {sub&&<small>{sub}</small>}</b></div>
 }

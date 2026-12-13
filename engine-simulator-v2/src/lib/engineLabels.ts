@@ -55,7 +55,7 @@ export function engineLabels(root: THREE.Group, plan: AssemblyPlan) {
     ctx.clearRect(0, 0, w, h);
     drawn = false;
     if (view.inspectCaseAngle != null) return;
-    ctx.font = '600 11px system-ui';
+    ctx.font = 'bold 11px Arial, sans-serif';
     ctx.textBaseline = 'middle';
     if (show) {
       left.length = right.length = 0;
