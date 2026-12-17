@@ -2284,7 +2284,7 @@ export default function EngineSimulatorV2() {
   </div>;
   return <div className={'lab'+(inspect?' inspecting':'')+(tab?' with-panel':'')+(live?' driving':'')+(tuning?' tuning':'')}>
     <header className="lab-header" inert={!!tab&&modal}>
-      <div className="lab-brand"><i/><b>APEX</b></div>
+      <div className="lab-brand"><i/><b>Engine Simulator</b></div>
       <button className="chooser" aria-label={'Choose engine, '+engineName} onClick={()=>choosing?closePanel():openPanel(libraryTab)} aria-expanded={choosing}>
         <span><strong>{engineName}{dirty?' •':''}</strong><small>{fmt(livePoint.dispL,1)} L　/　{layout.label}　/　{config.induction==='na'?'NA':config.induction==='turbo'?'Turbo':'Supercharged'}</small></span><ChevronDown/>
       </button>

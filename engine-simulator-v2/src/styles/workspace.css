@@ -15,7 +15,7 @@
  display:flex;align-items:center
 }
 .lab-header {padding:0 var(--gutter);background:var(--surface);gap:clamp(10px,1.5vw,28px);height:var(--nav);border-bottom:1px solid var(--line)}
-.lab-brand {color:var(--accent);letter-spacing:-1px;font-size:22px;font-weight:900;gap:9px;border-right:1px solid var(--line);padding-right:1.55vw}
+.lab-brand {color:var(--accent);white-space:nowrap;flex:none;letter-spacing:-.65px;font-size:19px;font-weight:800;gap:9px;border-right:1px solid var(--line);padding-right:1.55vw}
 .lab-brand i {display:block;width:22px;height:20px;transform:skew(-18deg);background:linear-gradient(90deg,currentColor 23%,transparent 23% 38%,currentColor 38% 61%,transparent 61% 76%,currentColor 76%);clip-path:polygon(0 60%,100% 0,100% 100%,0 100%)}
 .chooser {gap:14px;text-align:left;flex:0 1 315px;justify-content:space-between}
 .chooser strong,.chooser small,.stat small {display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
