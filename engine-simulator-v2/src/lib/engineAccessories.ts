@@ -462,7 +462,7 @@ function ignition(config: SimConfig, plan: AssemblyPlan, ctx: Context) {
 export function buildAccessories(config: SimConfig, plan: AssemblyPlan, ctx: Context) {
   bearings(plan, ctx);
   if (plan.radial) {
-    radialHarness(plan, ctx);
+    if (!config.dieselId) radialHarness(plan, ctx);
     return;
   }
   const half = Math.max(
@@ -474,5 +474,5 @@ export function buildAccessories(config: SimConfig, plan: AssemblyPlan, ctx: Con
   const water = config.visualModel?.cooling !== 'air';
   if (config.applicationType === 'car') carDrive(plan, ctx, half, water);
   else if (water) servicePump(plan, ctx, half);
-  if (!hot && !engineProfile(config)) ignition(config, plan, ctx);
+  if (!config.dieselId && !hot && !engineProfile(config)) ignition(config, plan, ctx);
 }

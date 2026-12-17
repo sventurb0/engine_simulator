@@ -1,3 +1,7 @@
+import {buildWankel, type RotaryPart} from './wankelAssembly';
+import {buildRotorStack} from './rotorStack';
+import {rotorLayout} from './wankel';
+import {crankEnvelope} from './clearance';
 import { createFinish } from './engineFinish';
 import { buildBoostEffects } from './engineBoostEffects';
 import { buildCombustion } from './engineCombustion';
@@ -59,7 +63,7 @@ export function createEngineAssembly(config: SimConfig, appearance: AssemblyAppe
     if (shell) shells.add(value);
     return value;
   }
-  const iron = mat('#434d54', 0.52, 0.63, true);
+  const iron = config.dieselId && config.blockMaterial==='alloy'? mat('#89959e',.69,.48,true):mat('#434d54', 0.52, 0.63, true);
   const walnut = mat('#875537', 0.08, 0.49);
   const grain = new Uint8Array(64 * 64);
   for (let i = 0; i < grain.length; i++) grain[i] = 100 + ((i * 137 + (i >> 3) * 71) % 130);
@@ -167,6 +171,26 @@ export function createEngineAssembly(config: SimConfig, appearance: AssemblyAppe
   const front = -plan.length / 2 - b * 0.32;
   const rear = plan.length / 2 + b * 0.25;
 
+  let stack:ReturnType<typeof buildRotorStack>|undefined;
+  let hardware:ReturnType<typeof buildWankel>|undefined;
+  if(plan.layout==='rotary2'){
+    const {mid}=rotorLayout(config);
+    const rotaryPart:RotaryPart=(id,offset)=>{
+      const group=part(id,0,vec(...offset));
+      // Convert the rotary builder's front-plate datum to the shared
+      // centred shaft coordinates before compacting the subassemblies.
+      group.scale.z=-1;
+      parts[parts.length-1].base.z=group.position.z=mid;
+      return group;
+    };
+    const palette={aluminium,steel,iron,dark,brass,rubber,exhaustMetal,paint,blue,porcelain,copper};
+    hardware=buildWankel(config,rotaryPart,palette,appearance);
+    stack=buildRotorStack(config,rotaryPart,palette);
+    updates.push(stack.move);
+    root.traverse(o=>{if(o instanceof THREE.Mesh)geometries.add(o.geometry)});
+  }else buildReciprocating();
+
+  function buildReciprocating(){
   // Crankcase and the bored cylinder banks are separate castings.
   const mechanics = bottomEnd(plan, {
     mesh,
@@ -242,11 +266,11 @@ export function createEngineAssembly(config: SimConfig, appearance: AssemblyAppe
     // pressed sump bridge the bearing bed, even on a wide V or boxer.
     const half = Math.max(
       b * 0.745,
-      r + b * 0.265,
+      crankEnvelope(plan),
       ...plan.cylinders.map((c) => Math.abs(Math.sin(c.angle)) * base + 0.62 * b * Math.abs(Math.cos(c.angle))),
     );
-    const bottom = -Math.max(0.53 * b, r + 0.085 * b);
-    const top = Math.max(0.48 * b, ...plan.cylinders.map((c) => base * Math.cos(c.angle)));
+    const bottom = -Math.max(0.56 * b, crankEnvelope(plan));
+    const top = Math.max(crankEnvelope(plan), ...plan.cylinders.map((c) => base * Math.cos(c.angle)));
     const d = plan.length;
     box(block, half * 2, top - bottom + 0.055 * b, d, iron, 0, (top + bottom) / 2, 0, true);
     for (const sign of [-1, 1]) {
@@ -486,6 +510,7 @@ export function createEngineAssembly(config: SimConfig, appearance: AssemblyAppe
           const side = c.row ? 1 : -1;
           cyl(cover, b * 0.075, b * 0.08, steel, 0, deck + b * 0.397, c.z + side * b * 0.29);
         } else box(cover, b * 1.03, b * 0.09, b * 0.94, aluminium, 0, coverTop - b * 0.045, c.z, true);
+        if (config.dieselId) continue;
         const plug = new THREE.Group();
         plug.position.set(-b * 0.39, deck + b * 0.205, c.z + b * 0.285);
         plug.rotation.y = Math.PI / 5;
@@ -585,6 +610,37 @@ export function createEngineAssembly(config: SimConfig, appearance: AssemblyAppe
         rod.rotation.z = Math.atan2(state.pinX, state.pistonY - state.pinY);
         crankThrow.rotation.z = -(plan.rotating ? c.throwPhase : a + c.throwPhase);
       });
+    }
+    if(config.dieselId) {
+      // The pump feeds individual hard lines, a shared high-pressure rail,
+      // or the low-pressure gallery of cam-actuated unit injectors.
+      const mechanical=config.dieselInjection==='mechanical'||config.dieselInjection==='indirect';
+      const unit=config.dieselInjection==='unit';
+      const feedX=(radial?-.4:-.49)*b, z0=cylinders[0].z;
+      const y=radial?deck+.43*b:coverTop;
+      const pumpZ=mechanical?centreZ:z0-.18*b;
+      const pumpScale=config.dieselPump==='race'?1.23:config.dieselPump==='sport'?1.1:1;
+      const diameter=b*(config.dieselNozzle==='race'?.093:config.dieselNozzle==='plus'?.084:.073);
+      fuel.userData.role='diesel-injection';
+      fuel.userData.injectors=cylinders.length;
+      if(!radial){
+        const pumpLength=mechanical?b*(.22+.13*cylinders.length):.32*b;
+        box(fuel,.22*b*pumpScale,.16*b,pumpLength,iron,feedX,y+.08*b,pumpZ,true);
+        cyl(fuel,.073*b*pumpScale,pumpLength+.05*b,steel,feedX,y+.08*b,pumpZ,'z',12);
+        if(!mechanical) cyl(fuel,b*(unit?.034:.062),bankLength-.3*b,unit?copper:steel,feedX,y+.15*b,centreZ,'z');
+      }
+      for(const [i,c] of cylinders.entries()){
+        const z=c.z, zFeed=mechanical?centreZ+(i-(cylinders.length-1)/2)*.13*b:z;
+        const x=(radial?-.31:config.dieselInjection==='indirect'?-.23:-.09)*b;
+        const stem=cyl(fuel,diameter,y-deck+.14*b,steel,x,(y+deck)/2+.09*b,z,'y',10);
+        stem.name='Diesel injector '+(c.index+1);
+        cyl(fuel,diameter*1.32,.061*b,brass,x,y+.054*b,z,'y',6);
+        cyl(fuel,diameter*.84,.104*b,mechanical?steel:dark,x,y+.173*b,z,'y',10);
+        if(!mechanical)box(fuel,.125*b,.082*b,.093*b,dark,x+.074*b,y+.18*b,z,true);
+        cyl(fuel,.041*b,.082*b,brass,feedX,y+.16*b,zFeed,'y',6);
+        pipe(fuel,[[feedX,y+.175*b,zFeed],[feedX+.028*b,y+.236*b,zFeed],
+          [x-.135*b,y+.25*b,z],[x,y+.16*b,z]],(unit?.016:.021)*b,unit?rubber:steel);
+      }
     }
     buildBankPlumbing(config, plan, cylinders, {
       intake,
@@ -709,6 +765,7 @@ export function createEngineAssembly(config: SimConfig, appearance: AssemblyAppe
   buildInductionScene(config, plan, engineContext);
   buildProfiles(config, plan, engineContext);
   buildAccessories(config, plan, engineContext);
+  }
 
   // Merge stationary geometry by material within each removable assembly.
   // Pistons, rods, cranks and valve mechanisms remain independent transforms.
@@ -796,7 +853,7 @@ export function createEngineAssembly(config: SimConfig, appearance: AssemblyAppe
   instances.sync();
   const initialBounds = new THREE.Box3().setFromObject(root);
   const finish = createFinish(root, initialBounds, plan.bore, partMaterials, shells, finishes);
-  const combustion = buildCombustion(config, plan, root);
+  const combustion = stack ? stack.effects() : buildCombustion(config, plan, root);
   const boost = buildBoostEffects(config, plan, root);
   let previousMode = '';
   let previousSelected: PartId | null | undefined;
@@ -817,8 +874,14 @@ export function createEngineAssembly(config: SimConfig, appearance: AssemblyAppe
       finish.apply(view.style ?? 'workshop');
       body.rotation.z = plan.rotating ? (view.inspectCaseAngle ?? angle) : 0;
       for (let i = 0; i < updates.length; i++) updates[i](angle, turboPhase, firing);
+      hardware?.update(angle,state?.rpm??0,turboPhase,state?.throttle??0);
       for (const p of parts) {
         p.group.visible = !view.hidden.has(p.id) && !(p.id === 'valvetrain' && config.engineCycle === 'two');
+        // Looking down the shaft at a selected rotor must not superimpose
+        // neighbouring rotors or the rear flywheel on the tracked face.
+        if(stack&&view.internals&&view.cylinder!=null){
+          if(p.group.userData.flywheel || p.group.userData.cylinderIndex!==view.cylinder) p.group.visible=false;
+        }
         p.group.position.copy(p.base).addScaledVector(p.offset, view.mode === 'exploded' ? view.explode : 0);
       }
       instances.sync();

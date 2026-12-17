@@ -1,4 +1,3 @@
-import {EngineStartCycle} from './engineStartCycle.js';
 // Ported from sventurb0/apex_syndicate engineAudio.js (blob 1afe193869d6a584bddfa2859d3b8960951f5b70).
 import { useEffect, useRef, useState } from "react";
 
@@ -7,7 +6,16 @@ import { acousticRoomBuffer } from "./engineAcousticRoom";
 
 import { carVoice, releaseOnLift, turboVoice, blowerVoice, releaseVoice, recoverFireTime } from "./engineAudioDynamics";
 
+import { dieselProfile } from "./diesel";
+import { exhaustResponse } from "./carExhaust";
+import { rotary, rotaryAcoustics } from "./wankel";
 import { clamp, lerp, smoothStep, engineLayouts } from "./engineAudioPrimitives";
+
+// All car voices use the same downstream silencers, including the legacy
+// fallback. Do not run the internal component chambers a second time.
+const soundProfile = config => dieselProfile(config) ?? rotaryAcoustics(config) ?? acousticProfileFor(
+  config.applicationType==='car' ? {...config, silencerCount:0, silencerVolumeL:undefined} : config
+);
 
 // Local helper to avoid pulling extra non-audio exports from engineSim.
 function displacementLitres(boreMm, strokeMm, cylinders) {
@@ -54,7 +62,8 @@ function getI4PulseProfile(subtype = "streetNaI4") {
 function getExhaustAudioTuning(config) {
   const tune = { lowGain: 1, midGain: 1, highGain: 1, lowFreq: 0, midFreq: 0, highFreq: 0, qBias: 0, oldV8Blend: 0 };
   const cylinders = engineLayouts[config.engineLayout]?.cylinders || 4;
-  const dispL = config.engineLayout === "rotary2" ? 1.3 : displacementLitres(Number(config.bore || 86), Number(config.stroke || 86), cylinders);
+  const rotor = rotary(config);
+  const dispL = rotor ? rotor.cc * rotor.rotors / 1000 : displacementLitres(Number(config.bore || 86), Number(config.stroke || 86), cylinders);
   const oldCrossplaneV8 = config.engineLayout === "v8" && config.v8Crank === "crossplane" && config.valvetrainLayout === "ohv";
   const bigBlockBlend = oldCrossplaneV8 ? clamp((dispL - 4.8) / 2.4, 0, 1) : 0;
   if (config.exhaustType === "performance") { tune.midGain += 0.1; tune.highGain += 0.14; tune.highFreq += 70; tune.qBias += 0.15; }
@@ -479,7 +488,22 @@ export function useEngineAudio(config, point, enabled, throttle) {
     peakComp.ratio.value = 20;
     peakComp.attack.value = 0.001;
     peakComp.release.value = 0.06;
-    drive.connect(dryMix);
+    const tail = ctx.createGain(), edge = ctx.createBiquadFilter(), body = ctx.createBiquadFilter();
+    edge.type = 'highshelf';
+    body.type = 'lowshelf';
+    body.frequency.value = 180;
+    // Short negative returns soften the leading edge of each exhaust pulse.
+    // Set up both chambers once so live edits can fade without rebuilding audio.
+    let pipe = drive;
+    const chambers = [0,1].map(() => {
+      const delay = ctx.createDelay(.01), reflection = ctx.createGain(), out = ctx.createGain();
+      reflection.gain.value = 0;
+      pipe.connect(out);
+      pipe.connect(delay).connect(reflection).connect(out);
+      pipe = out;
+      return { delay, reflection };
+    });
+    pipe.connect(body).connect(edge).connect(tail).connect(dryMix);
     cleanGain.connect(dryMix);
     dryMix.connect(roomMix).connect(comp).connect(micHp).connect(micLp).connect(peakComp).connect(master).connect(outputGuard).connect(ctx.destination);
     dryMix.connect(roomSend).connect(roomDelay).connect(roomFeedback).connect(roomDelay);
@@ -552,7 +576,7 @@ export function useEngineAudio(config, point, enabled, throttle) {
 
     const sampleBuffers = Object.fromEntries(PRIVATE_AUDIO_SAMPLE_KEYS.map((key) => [key, createProceduralSampleBuffer(ctx, key)]));
     ctxRef.current = ctx;
-    nodesRef.current = { ctx, roadPaths, exhaustBus, intakeBus, blockBus, airBus, acousticRoom, acousticRoomSend, blowerOsc, blowerGain, blowerHarmonic, blowerHarmonicGain, master, micHp, micLp, roomSend, roomReturn, exhaustRes, intakeRes, blockRes, turboHiss, turboWhine, intakeWind, mechBed, turboOsc, turboGain, combustionBuffer, oldV8CombustionBuffer, i4CombustionBuffers, noiseBuffer, fxBus, sampleBuffers };
+    nodesRef.current = { ctx, roadPaths, tail, edge, body, comp, chambers, exhaustBus, intakeBus, blockBus, airBus, acousticRoom, acousticRoomSend, blowerOsc, blowerGain, blowerHarmonic, blowerHarmonicGain, master, micHp, micLp, roomSend, roomReturn, exhaustRes, intakeRes, blockRes, turboHiss, turboWhine, intakeWind, mechBed, turboOsc, turboGain, combustionBuffer, oldV8CombustionBuffer, i4CombustionBuffers, noiseBuffer, fxBus, sampleBuffers };
     nextFireTimeRef.current = ctx.currentTime + 0.04;
     patternIndexRef.current = 0;
     audioSmoothRef.current = { ...stateRef.current.point };
@@ -561,7 +585,7 @@ export function useEngineAudio(config, point, enabled, throttle) {
 
   useEffect(() => {
     if (!enabled) { setAcousticStatus('off'); return; }
-    if (config.audioModel === 'legacy' || !acousticProfileFor(config)) {
+    if (config.audioModel === 'legacy' || !soundProfile(config)) {
       setAcousticStatus(config.audioModel !== 'legacy' ? 'unsupported' : 'legacy');
       return;
     }
@@ -706,22 +730,8 @@ export function useEngineAudio(config, point, enabled, throttle) {
         if (!localCtx || !localNodes || localCtx.state !== 'running') return;
         const s = stateRef.current;
         const localConfig = s.config;
-        let targetPoint = s.point;
-        let starting;
-        if(localConfig.applicationType==='plane'){
-          if(!localNodes.startCycle||localNodes.startProfile!==localConfig.gameMeta?.name){
-            localNodes.startProfile=localConfig.gameMeta?.name;
-            localNodes.startCycle=new EngineStartCycle(localConfig);
-          }
-          const cycle=localNodes.startCycle;cycle.config=localConfig;
-          if(localNodes.startCommand!==localConfig.startCommand){
-            localNodes.startCommand=localConfig.startCommand;
-            if(localConfig.startCommand?.action==='restart'){cycle.rpm=0;cycle.state='stopped';cycle.start();}
-            if(localConfig.startCommand?.action==='stop')cycle.stop();
-          }
-          starting=cycle.step(.02,s.point.rpm);
-          targetPoint={...s.point,rpm:starting.rpm};
-        }
+        const targetPoint = s.point;
+        const starting = targetPoint.aircraft??targetPoint.marine;
         const localThrottle = s.throttle;
         const previousAudioPoint = audioSmoothRef.current || targetPoint;
         const rpmDelta = targetPoint.rpm - (previousAudioPoint.rpm || targetPoint.rpm);
@@ -734,7 +744,7 @@ export function useEngineAudio(config, point, enabled, throttle) {
         const i4Pulse = getI4PulseProfile(i4Subtype);
         const classicV8IdleBlend = oldMuscleV8 ? (1 - smoothStep(localThrottle, 0.08, 0.38)) * (1 - smoothStep(audioRpm, 950, 2600)) : 0;
         const classicV8HeavyBlend = oldMuscleV8 ? (1 - smoothStep(audioRpm, 2600, 5200)) : 0;
-        const normalFiringFactor = localConfig.engineLayout === "v12" ? 3.15 : audioEngine.firingFactor;
+        const normalFiringFactor = localConfig.engineLayout === 'rotary2' ? targetPoint.eventHz * 60 / Math.max(1,targetPoint.rpm) : localConfig.engineLayout === "v12" ? 3.15 : audioEngine.firingFactor;
         const oldV8AudibleFactor = oldMuscleV8 ? lerp(3.05, 1.72, classicV8IdleBlend) : normalFiringFactor;
         const audioFiringFactor = oldMuscleV8 ? lerp(normalFiringFactor, oldV8AudibleFactor, clamp(0.58 + classicV8HeavyBlend * 0.42, 0, 1)) : normalFiringFactor;
         const audibleEventRpm = classicV8 ? audioRpm * lerp(0.64, 1, 1 - classicV8IdleBlend) : audioRpm;
@@ -751,8 +761,8 @@ export function useEngineAudio(config, point, enabled, throttle) {
         const mic = getMicProfile(localConfig.micPosition);
         const eventHz = Math.max(10, localPoint.eventHz);
         const basePeriod = 1 / eventHz;
-        const pattern = getFiringPattern(localConfig.engineLayout, localConfig.v8Crank, localConfig.firingSoundMode);
-        const acousticProfile = acousticProfileFor(localConfig);
+        const pattern = localConfig.engineLayout==='rotary2' ? [1] : getFiringPattern(localConfig.engineLayout, localConfig.v8Crank, localConfig.firingSoundMode);
+        const acousticProfile = soundProfile(localConfig);
         const useAcoustics = localConfig.audioModel !== 'legacy' && acousticProfile && localNodes.acousticNode && !localNodes.acousticFailed;
         const micProfile = getMicProfile(localConfig.micPosition);
         const legacyLevel = useAcoustics ? 0 : 1;
@@ -761,6 +771,18 @@ export function useEngineAudio(config, point, enabled, throttle) {
         for (const bank of [localNodes.exhaustRes,localNodes.intakeRes,localNodes.blockRes]) bank.input.gain.setTargetAtTime(legacyLevel,localCtx.currentTime,.025);
         const roadside=localConfig.applicationType==='car' && ['roadside','track'].includes(localConfig.micPosition);
         const now=localCtx.currentTime;
+        const outlet=exhaustResponse(localConfig,localPoint.rpm,localThrottle);
+        // Keep master compression from levelling the road and open pipes
+        // to the same loudness under load. The final peak limiter stays on.
+        localNodes.comp.ratio.setTargetAtTime(localConfig.applicationType==='car'?1.85:3.5,now,.035);
+        localNodes.tail.gain.setTargetAtTime(outlet.gain,now,.035);
+        localNodes.edge.frequency.setTargetAtTime(outlet.corner,now,.035);
+        localNodes.edge.gain.setTargetAtTime(outlet.edge,now,.035);
+        localNodes.body.gain.setTargetAtTime(outlet.body,now,.035);
+        localNodes.chambers.forEach(({delay,reflection},stage)=>{
+          delay.delayTime.setTargetAtTime(outlet.delay*(1+.25*stage),now,.035);
+          reflection.gain.setTargetAtTime(stage<outlet.chambers ? -.14 : 0,now,.035);
+        });
         if(localNodes.passSerial!==localConfig.passSerial){
           localNodes.passSerial=localConfig.passSerial;
           localNodes.roadStart=undefined;
@@ -784,14 +806,17 @@ export function useEngineAudio(config, point, enabled, throttle) {
           const components=localNodes.acousticComponentId===acousticProfile?.id?undefined:acousticProfile;
           localNodes.acousticComponentId=acousticProfile?.id;
           const manifoldLoad=clamp((targetPoint.mapKpa-30)/75,0,1);
-          const shaftLoad=clamp((localConfig.marinePropLoad??1)*(targetPoint.rpm/(localConfig.marineRatedRpm||localConfig.redline))**2,0,1);
+          const shaftLoad=clamp(targetPoint.marine?.load??(localConfig.marinePropLoad??1)*(targetPoint.rpm/(localConfig.marineRatedRpm||localConfig.redline))**2,0,1);
           const engineLoad = localConfig.applicationType==='boat' && localConfig.marineDrive
-            ? manifoldLoad * (.72 + .28 * shaftLoad) : manifoldLoad;
+            ? clamp((localConfig.marineCombustion==='hot_bulb'?localThrottle*(targetPoint.limiterActive?.24+.76*shaftLoad:1):manifoldLoad)*(.56+.31*shaftLoad)
+              +.13*shaftLoad+.065*(1-localThrottle),0,1) : manifoldLoad;
           const combustion = localConfig.applicationType === 'car' ? carVoice(targetPoint) : {load:engineLoad};
           localNodes.acousticNode.port.postMessage({
             active:Boolean(useAcoustics), components, rpm:targetPoint.rpm, firing:starting?.firing,
+            marine:targetPoint.marine, aircraftState:targetPoint.aircraft?.state, starterType:starting?.starterType,
             starter:starting?.starter, starterSpeed:starting?.starterSpeed, starterEngaged:starting?.starterEngaged,
-            throttle:localThrottle, turboLevel:localConfig.turboLoudness, intakeLevel:localConfig.intakeLoudness, intakeRush:localConfig.intakeRush, ...combustion, referenceSweep:localConfig.referenceSweep, rotaryBlip:localConfig.rotaryBlip,
+            diesel:targetPoint.diesel, porting:localConfig.porting, texture:localConfig.soundTexture,
+            throttle:localThrottle, turboLevel:localConfig.turboLoudness, intakeLevel:localConfig.intakeLoudness, intakeRush:localConfig.intakeRush, ...combustion, shaftRpm:targetPoint.diesel ? targetPoint.shaftSignal*acousticProfile.turboRpm : combustion.shaftRpm, referenceSweep:localConfig.referenceSweep, rotaryBlip:localConfig.rotaryBlip,
             airspeed:(localConfig.vehicleSpeedKph??0)/3.6, header:localConfig.headerType, exhaust:localConfig.exhaustType
           });
           const levels=[micProfile.exhaust*(1.5+localConfig.engineLoudness*.85),micProfile.intake*(.7+localConfig.engineLoudness*.3),micProfile.block,micProfile.air*2];
@@ -885,25 +910,32 @@ export function useEngineAudio(config, point, enabled, throttle) {
           localNodes.blockRes.filters[2].gain.gain.setTargetAtTime((activeAudio * 0.012 + profileTopTick * 0.012) * blockGainScale, localCtx.currentTime, 0.08);
 
         }
-        const compressor=turboVoice(localConfig,localPoint,throttleAudio,localCtx.sampleRate);
+        const compressor=turboVoice(localConfig.dieselId && useAcoustics ? {...localConfig,turboLoudness:0} : localConfig,localPoint,throttleAudio,localCtx.sampleRate);
         localNodes.turboHiss.filter.frequency.setTargetAtTime(compressor.frequency*.7,localCtx.currentTime,.08);
         localNodes.turboHiss.gain.gain.setTargetAtTime(compressor.hissGain*mic.air,localCtx.currentTime,.08);
         localNodes.turboWhine.filter.frequency.setTargetAtTime(compressor.frequency,localCtx.currentTime,.10);
         localNodes.turboWhine.gain.gain.setTargetAtTime(compressor.whineGain*mic.air,localCtx.currentTime,.10);
         localNodes.turboOsc.frequency.setTargetAtTime(compressor.frequency*.78,localCtx.currentTime,.12);
         localNodes.turboGain.gain.setTargetAtTime(compressor.toneGain*mic.air,localCtx.currentTime,.12);
+        // Legacy and non-worklet playback still have a spinning shaft and
+        // intake flow when combustion scheduling is suspended.
+        const motion=clamp((audioRpm-(localConfig.idleRpm??800))/Math.max(1,localConfig.redline-(localConfig.idleRpm??800)),0,1);
+        const airBed=Math.max(0,throttleAudio-.38)*.01+(throttleAudio>.38?(profile.intakeBias||0)*.002:0);
+        const bearingBed=throttleAudio>.18?profileTopTick*.001+(profile.mechanicalGain||.02)*.002:0;
         localNodes.intakeWind.filter.frequency.setTargetAtTime(650 + localPoint.rpm * 0.07 + localThrottle * 500, localCtx.currentTime, 0.08);
-        localNodes.intakeWind.gain.gain.setTargetAtTime(!useAcoustics && throttleAudio > 0.38 ? ((throttleAudio - 0.38) * 0.010 + (profile.intakeBias || 0) * 0.002) * mic.intake : 0, localCtx.currentTime, 0.08);
+        localNodes.intakeWind.gain.gain.setTargetAtTime(useAcoustics?0:
+          (airBed+.014*motion*(1-throttleAudio))*mic.intake*(localConfig.intakeLoudness??1),localCtx.currentTime,.08);
         localNodes.mechBed.filter.frequency.setTargetAtTime(profile.mechanicalFreq + localPoint.rpm * 0.04, localCtx.currentTime, 0.06);
         localNodes.mechBed.filter.Q.setTargetAtTime(profileSharpness, localCtx.currentTime, 0.06);
-        localNodes.mechBed.gain.gain.setTargetAtTime(!useAcoustics && throttleAudio > 0.18 ? (profileTopTick * 0.001 + (profile.mechanicalGain || 0.02) * 0.002) * mic.block : 0, localCtx.currentTime, 0.10);
+        localNodes.mechBed.gain.gain.setTargetAtTime(useAcoustics?0:
+          (bearingBed+.024*motion*motion+.12*(starting?.starterSpeed??0))*mic.block,localCtx.currentTime,.1);
 
         if (useAcoustics || targetPoint.fuelCut || targetPoint.ignitionCut) nextFireTimeRef.current = lookAhead;
         while (nextFireTimeRef.current < lookAhead) {
           const fireTime = nextFireTimeRef.current;
           const roughness = clamp((profile.roughness || 0.12) + localConfig.soundTexture * 0.015, 0.02, localConfig.engineLayout === "rotary2" ? 0.18 : localConfig.engineLayout === "v8" && localConfig.v8Crank === "crossplane" ? 0.22 : localConfig.engineLayout === "v6" ? 0.18 : 0.14);
           const ampJitter = 1 + (Math.random() - 0.5) * roughness * 0.28;
-          const rotaryMultiplier = localConfig.engineLayout === "rotary2" ? 0.78 : 1;
+          const rotaryMultiplier = localConfig.engineLayout === "rotary2" ? (0.84+0.15*(localConfig.porting||0)/100) / Math.sqrt(Math.max(1,normalFiringFactor/2)) : 1;
           const patternSlot = patternIndexRef.current % pattern.length;
           const patternPulse = pattern[patternSlot] || 1;
           let pulseAccent = 1;
@@ -1041,7 +1073,7 @@ export function useEngineAudio(config, point, enabled, throttle) {
           stab.start(localCtx.currentTime, Math.random() * 0.2, 0.08);
           stab.stop(localCtx.currentTime + 0.08);
         }
-        if (!useAcoustics && localPoint.rpm > 2600 && throttleDrop > 0.18) {
+        if (!starting && !useAcoustics && localPoint.rpm > 2600 && throttleDrop > 0.18) {
           const popChance = clamp((localPoint.rpm - 2500) / 4500, 0.2, 1.0) * clamp(load + localPoint.boostPsi / 12, 0.4, 1.0);
           if (Math.random() < popChance * 0.18 && localCtx.currentTime - lastPopTimeRef.current > 0.08) {
             triggerPop(localCtx.currentTime, 0.6 + popChance * 0.7);
@@ -1049,7 +1081,7 @@ export function useEngineAudio(config, point, enabled, throttle) {
           }
         }
         if (release.profile !== acousticProfile?.id) release = {armed:false, peak:0, previous:0, profile:acousticProfile?.id};
-        if (localConfig.induction === "turbo") {
+        if (!localConfig.dieselId && localConfig.induction === "turbo") {
           const strength = releaseOnLift(release, localThrottle, localPoint.boostPsi, localPoint.rpm);
           if (strength) {
             const pressure=targetPoint.rotor?.pipePsi??localPoint.boostPsi;

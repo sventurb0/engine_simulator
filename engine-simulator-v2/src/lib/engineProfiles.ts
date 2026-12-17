@@ -42,6 +42,16 @@ export function engineProfile(config: SimConfig): Profile | null {
 }
 
 export function profileFinish(config: SimConfig) {
+  if(config.engineLayout==='rotary2'){
+    const rotaryFinishes:Record<NonNullable<SimConfig['rotaryId']>,Finish>={
+      spider:{colour:'#343c45',cover:'smooth'},
+      ro80:{colour:'#425553',cover:'classic'},
+      cosmo:{colour:'#29445d',cover:'classic'},
+      fd:{colour:'#9b3535',cover:'ribbed'},
+      race:{colour:'#166c58',cover:'ribbed'},
+    };
+    return rotaryFinishes[config.rotaryId??'cosmo'];
+  }
   const id = engineProfile(config);
   return id ? finishes[id] : undefined;
 }

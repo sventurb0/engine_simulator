@@ -29,3 +29,28 @@ export const engineLayouts: Record<string, { label: string; cylinders: number; f
   v12: { label: "V12", cylinders: 12, firingFactor: 6.0, pulseSpread: 0.06, pulseDepth: 1.28 },
 };
 
+
+// Indices follow axial stations first, then banks, from the nose.
+// A boxer pair reaches TDC together on opposite throws. The V10 uses
+// representative even firing on five 72° shared pins. V6 and V4 require
+// split pins here. No OEM bank-angle or journal table is stored.
+const orders: Record<string, number[]> = {
+  single: [0],
+  i2: [0, 1],
+  i3: [0, 2, 1],
+  i4: [0, 2, 3, 1],
+  i5: [0, 1, 3, 4, 2],
+  i6: [0, 4, 2, 5, 1, 3],
+  flat2: [0, 1],
+  flat4: [0, 2, 1, 3],
+  flat6: [0, 3, 4, 1, 2, 5],
+  v4: [0, 2, 1, 3],
+  v6: [0, 3, 4, 1, 2, 5],
+  v8: [0, 7, 3, 2, 5, 4, 6, 1],
+  v10: [0, 1, 4, 5, 8, 9, 2, 3, 6, 7],
+  v12: [0, 3, 2, 5, 4, 11, 10, 9, 8, 7, 6, 1],
+  w12: [0, 5, 4, 3, 11, 10, 9, 8, 7, 6, 2, 1],
+};
+export function cylinderOrder(layout:string,flatplane:boolean) {
+  return layout==='v8' && flatplane?[0,3,4,7,6,5,2,1]:orders[layout];
+}

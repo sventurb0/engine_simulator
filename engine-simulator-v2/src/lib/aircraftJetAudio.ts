@@ -28,3 +28,29 @@ export function makeJetCycles(sampleRate=22050, twin=true) {
   }
   return {exhaust,propeller,sampleRate};
 }
+
+// Small auxiliary piston starter for the turbine bench. The slightly uneven
+// firing train and the gear case run at a different speed to the main spool.
+export function makeJetStarter(sampleRate:number) {
+  const buffer=new Float32Array(sampleRate*2);
+  let seed=37,phase=0,hit=0,caseNoise=0,body=0;
+  const release=Math.exp(-1/(sampleRate*.008));
+  const filter=1-Math.exp(-2*Math.PI*1450/sampleRate);
+  for(let i=0;i<buffer.length;i++){
+    seed=(Math.imul(seed,1664525)+1013904223)>>>0;
+    const n=seed/2147483648-1;
+    caseNoise+=(n-caseNoise)*filter;
+    body+=(caseNoise-body)*filter*.16;
+    phase+=88/sampleRate;
+    if(phase>=1){phase-=1+n*.046;hit=.84+.16*n;}
+    const thump=Math.sin(2*Math.PI*phase)+.35*Math.sin(4*Math.PI*phase);
+    buffer[i]=hit*(thump*.42+caseNoise*.53)+body*.42;
+    hit*=release;
+  }
+  const fade=Math.round(sampleRate*.005);
+  for(let i=0;i<fade;i++){
+    buffer[i]*=i/fade;
+    buffer[buffer.length-1-i]*=i/fade;
+  }
+  return buffer;
+}

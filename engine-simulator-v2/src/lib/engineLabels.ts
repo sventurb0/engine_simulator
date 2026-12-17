@@ -8,7 +8,7 @@ export function engineLabels(root: THREE.Group, plan: AssemblyPlan) {
   const pistons: THREE.Object3D[] = [];
   const parts = plan.parts.map(({ id, label }) => ({ id, label, mesh: null as THREE.Mesh | null, count: 0, x: 0, y: 0 }));
   root.traverse((o) => {
-    if (o.userData.mechanism === 'piston') pistons[o.userData.cylinderIndex] = o;
+    if (o.userData.mechanism === 'piston'||o.userData.mechanism==='rotor') pistons[o.userData.cylinderIndex] = o;
     if (!(o instanceof THREE.Mesh) || o.userData.effect) return;
     let p = o.parent;
     while (p && !p.userData.part) p = p.parent;

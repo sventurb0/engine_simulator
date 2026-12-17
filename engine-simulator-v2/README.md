@@ -7,9 +7,13 @@ A local Vite + React + TypeScript version of the engine simulator, with automoti
 - **Dyno** opens with the simulated full-load curve and peak figures. Move the pointer, tap the graph, or use the arrow keys to sample a speed. Shift changes the step to 500 rpm. Home and End move to the limits.
 - **Pin as baseline** keeps a snapshot of the current power curve for this session. Open **Tune** to change hardware or test conditions. The top row compares peak power and the bottom row compares power at the cursor. Outside the shared range, the previous curve has no reading. Clear the baseline to return to the torque overlay.
 - **Run dyno** starts a sweep. Stopping early returns to the full simulated curve and marks the interrupted run. **Diagnostics** supports two channels, with separate left and right scales.
-- **Drive** shows the live trace, throttle, held speed, mixture and ignition. **Inspect 3D** keeps the same model and camera, with dedicated parts, finish, overlays and camera controls. Freezing the model leaves the simulation running.
+- **Drive** opens with RPM and gauge pressure relative to ambient. Below zero is vacuum. Use W for throttle, S for the road brake, Q/E to shift and 0–6 for neutral or a gear. The six-speed gearbox and automatic clutch are generic. Bench disconnects the road load. Select **Live graph** for a trace.
+- **Inspect 3D → Learn** steps through one cylinder's cycle with questions. End the lesson to restore the previous view. The engine moves slightly on its mounts when assembled and running. Disable movement under **Overlays**. It starts off when the browser requests reduced motion.
+- **Cars → Wankel rotaries** includes the NSU Spider and Ro 80, Mazda Cosmo Sport, RX-7 and 787B. Open **Inspect 3D → Parts** to isolate assemblies or select **Inspect rotors**. Choose a rotor in the firing order and select Intake, Compression, Power or Exhaust to freeze its marked face. **Learn** guides you through the cycle. **Finish** sets the front cover style and paint. Use `?section=wankel` to open the 13B-REW in Inspect 3D. A face takes three shaft turns to complete a cycle. Three faces give one expansion per rotor per shaft revolution. Capacity is swept volume per face times rotor count.
+- **Tune → Engine** changes rotor count (1–4) and swept volume per rotor (400–850 cc). The model varies housing width at a fixed tip radius and eccentricity. **Fuel & flow** changes the induction runners, injector layout, manifolds and exhaust. Automatic sizing reports flow per injector at 85% duty with equal sharing. Manual sizing limits fuel delivery at that duty. **Boost** configures compressors and charge cooling. The installations are representative, and the variable 787B trumpets illustrate the change in length with speed.
+- The Wankel presets use one published power rating each, linked from Tune. The curves are estimates. The RX-7 uses a combined response for its turbo pair. The cutaway demonstrates kinematics, with illustrative port timing and common housing proportions. Sound uses the pulse synthesiser. Run `npm run test:rotary` to check calibration, porting, airflow, persistence and firing frequency.
 - Open the **engine name** to browse cars, boats, planes and saved setups. The speaker toggles sound and its arrow opens sound settings. **Save** manages local presets and JSON transfers.
-- On smaller displays use **Inspect 3D** for the model and **Tune** for the settings sheet. At desktop widths, the tuning panel takes the place of the preview.
+- **Tune** keeps the graph, engine chooser and 3D preview alongside settings on desktop. They stack on smaller screens. Porting replaces head controls on two-strokes and Wankels.
 
 After building, run `python scripts/check-workspace.py` with Playwright for Python and Chromium installed to check viewport fit, comparison, inspection and navigation. Set `CHROMIUM_PATH` to use a specific browser executable.
 
@@ -41,7 +45,7 @@ npm run build
 
 ## Gen 3 car audio and road load
 
-Choose **Sound → Try Saab B234R** and turn on **Audio**. For a moving start, select **Drive → Engine load → Gear 4**, expand **Vehicle and rolling start** and press **Rolling start**. Open the throttle, let the turbo spool and lift. Select the header switch to compare with Gen 2 during the same run. Gen 3 is the car default. The selected sound model stays active while browsing car examples. Saved setups use their own audio selection.
+Choose **Sound → Try Saab B234R** and turn on **Audio**. For a moving start, select **Drive → 4**, expand **Vehicle and rolling start** and press **Rolling start**. Open the throttle, let the turbo spool and lift. Select the header switch to compare with Gen 2 during the same run. Gen 3 is the car default. The selected sound model stays active while browsing car examples. Saved setups use their own audio selection.
 
 To compare engine character, use **Sound → Try 911 GT3**, **Try Ferrari 458** and **Try Mercedes V12**. Set **Hold RPM** at 3,000 in live mode, open the throttle and switch engines. The car renderer colours existing pressure pulses using delays proportional to the firing interval. The flat six favours the alternating banks, flat-plane V8s bring forward the even harmonics, and turbo V12s retain a softer low bank note. Cross-plane V8s blend successive pulses in proportion to the bank balance setting. These differences are deliberately exaggerated for listening, including on mono speakers. They do not change ignition timing or torque.
 
@@ -63,9 +67,9 @@ npm run fit:recordings -- /path/to/clips --output /tmp/candidates.json
 
 The fitting tool compares the relative energies of seven frequency bands over 100 ms frames. It chooses from six settings on the first two thirds of each clip and reports the mean absolute error on the remaining frames. These frames come from the same recording, so they provide only a limited check. The separate recording metric can worsen even if the spectral error falls. Review the candidates by ear before adopting them. The tool leaves engine presets unchanged. In Sound, multiply the reported gasWeight, intakeLoudness or soundTexture by 100 for the corresponding percentage control.
 
-## Engine library and sidebar
+## Engine library and workspace
 
-The persistent sidebar header contains Run/Stop Dyno and Audio on every tab. Library, Engine, Boost, Drive, Test setup and Sound separate browsing, tuning and running. Search spans all manufacturers; the manufacturer selector narrows browsing.
+The workspace offers Dyno, Drive, Tune and Inspect 3D. Open the engine name to search across manufacturers or filter by make.
 
 The catalogue contains 240 petrol-engine or named factory-application examples across 24 manufacturers (ten each). Original presets are preserved. Additional entries are clearly labelled approximate: nominal capacity and architecture identify the example, but square bore/stroke geometry, rev limits, compression, boost and tuning are illustrative, not independently verified OEM specifications or calibrated output. Some named vehicle applications share an engine family. Manufacturer reference links provide background, not verification of every setting.
 
@@ -229,7 +233,7 @@ Validation: `npm run test:boats` covers all 20 ratings, persistence, physical ca
 
 ### Moving 3D engine workspace
 
-The Three.js workspace builds the selected reciprocating engine in units of 100 mm. Its animation clock reads the simulator without changing power, audio or saved tuning. The separate Jumo sound bench has no reciprocating assembly. There is no Wankel layout in the catalogue.
+The Three.js workspace builds the selected reciprocating engine in units of 100 mm. Its animation clock reads the simulator without changing power, audio or saved tuning. The separate Jumo sound bench has no reciprocating assembly. Wankels use the same workspace, casting textures, finish, lighting, ground shadows, camera and component controls. Their rotor stack and attached hardware replace the reciprocating mechanism within the assembly builder.
 
 - Drag to orbit, right-drag to pan and scroll or pinch to zoom. **Frame selected** targets a visible component. **Reset view** fits the visible model. Changing a part keeps the camera, orbit target, zoom and cycle angle.
 - Use **Internals** to see the crank, pistons and valve drive together. **Inspect valves** looks up the selected bore (the first by default) and pauses the model. On a rotary this close-up follows the head. **Return to engine** restores the previous camera.

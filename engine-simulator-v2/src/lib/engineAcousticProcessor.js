@@ -643,6 +643,634 @@ function exhaustVoicing(p,sr){
     body:0,upper:0};
 }
 
+// Damped pressure modes excited by the leading edge of each port opening.
+// The difference equation produces a decaying sine per impulse, so pressure
+// carries over between events, including across a missed burn or shift cut.
+class PortMode {
+  constructor(sr,hz,seconds){
+    const angle=2*Math.PI*Math.min(hz/sr,.43),r=Math.exp(-1/(seconds*sr));
+    this.a=2*r*Math.cos(angle);this.b=r*r;this.scale=Math.sin(angle);
+    this.y=0;this.z=0;
+  }
+  tick(impulse){
+    const next=this.a*this.y-this.b*this.z+impulse*this.scale;
+    this.z=this.y;this.y=next;return next;
+  }
+}
+
+class WankelVoice {
+  constructor(p,sr){
+    const pitch=Math.cbrt(654/p.cc);
+    this.open=({restrictive:.18,street:.46,performance:.75,race:1}[p.exhaust]??.46)*(p.turbo?.77:1);
+    const tube=({cast:.9,shorty:1.12,unequal:.84,equal:1.04,fourone:1.16,fourtwoone:.98}[p.header]??1);
+    const runner=p.runners==='short'?1.23:p.runners==='long'?.82:1;
+    this.body=new PortMode(sr,112*pitch,.011);
+    this.bark=new PortMode(sr,312*pitch*tube,.0056);
+    this.crack=new PortMode(sr,914*tube,.0029);
+    this.shell=new PortMode(sr,1680*tube,.0018);
+    // Two short returns from the primary and collector. Their fixed travel
+    // times colour different shaft orders as the engine runs through them.
+    this.primary=new Float32Array(Math.round(sr*.00167/tube));
+    this.collector=new Float32Array(Math.round(sr*(p.turbo?.0031:.0049)));
+    this.primaryIndex=0;this.collectorIndex=0;this.drift=0;
+    this.inletGain=1;this.coast=0;this.mist=0;
+    this.edge=new PortMode(sr,2710*tube,.0012);
+    this.throat=new PortMode(sr,415*runner*pitch,.004);
+    this.bell=new PortMode(sr,1100*runner*(p.intake==='dualrunner'?.86:p.intake==='variable'?1.13:1),.002);
+    this.port=0;this.texture=.5;this.phase=0;this.packet=0;
+    this.strength=1;this.ripple=0;this.period=1;this.air=0;
+    this.pending=0;this.envelope=0;this.seed=417;
+  }
+  noise(){
+    this.seed=(Math.imul(1664525,this.seed)+1013904223)>>>0;
+    return this.seed/2147483648-1;
+  }
+  render(e,outputs){
+    const [left,inlet,caseSound,right,air]=outputs,p=e.profile,t=e.target,sr=e.sr;
+    const smooth=1-Math.exp(-1/(.028*sr)),fade=1-Math.exp(-1/(.012*sr));
+    const airFollow=1-Math.exp(-2*Math.PI*3200/sr),decay=Math.exp(-1/(.004*sr));
+    const port=finite(t.porting,0,0,100)/100,texture=finite(t.texture,.5,0,1);
+    const targetRpm=finite(t.rpm,p.idle,0,18000);
+    const demand=finite(t.throttle,0,0,1),work=finite(t.load,0,0,1);
+    const cut=t.ignitionCut||t.fuelCut||t.firing===0;
+    const burn=cut?0:finite(t.burn,1,0,1);
+    const intake=finite(t.intakeLevel,1,0,2.2)*(p.stacks?1.45:p.carb?1.12:.88);
+    const tau=2*Math.PI;
+    for(let i=0;i<left.length;i++){
+      e.rpm+=(targetRpm-e.rpm)*smooth;
+      e.throttle+=(demand-e.throttle)*smooth;
+      e.load+=(work-e.load)*smooth;
+      e.active+=((t.active?1:0)-e.active)*fade;
+      e.fuel+=(burn-e.fuel)*fade;
+      this.port+=(port-this.port)*smooth;
+      this.texture+=(texture-this.texture)*smooth;
+      const speed=Math.min(1,e.rpm/p.redline),load=.55*e.load+.45*e.throttle;
+      // Reversion spoils successive charges at low gas speed. Bigger ports
+      // prolong it into the midrange. Fully clear before even a low limiter.
+      const clear=Math.min(p.redline*.81,p.idle+1350+2950*this.port);
+      const x=clamp((e.rpm-p.idle-100)/Math.max(1,clear-p.idle-100),0,1);
+      const rough=(1-x*x*(3-2*x))*(.26+.74*this.port)*(1-.19*load);
+      const hz=e.rpm*p.rotors/60;
+      const advance=hz/sr*(1+rough*this.ripple+this.drift);
+      this.inletGain+=(intake-this.inletGain)*smooth;
+      this.coast+=((cut?1:0)-this.coast)*fade;
+      // One expansion per rotor per eccentric shaft revolution. The slow
+      // charge recovery cycle groups them into a short bark and a ragged gap.
+      this.packet+=advance/(p.rotors*(p.idle/300+this.port*.42))*this.period;
+      if(this.packet>=1){this.packet--;this.period=1+(.06+.09*this.texture)*this.noise();}
+      this.phase+=advance;
+      let impulse=this.pending;this.pending=0;
+      if(this.phase>=1){
+        this.phase--;
+        const wobble=this.noise(),rotor=e.events%p.rotors;
+        const strong=this.packet<.43+.05*wobble;
+        const charge=strong?1.87-.78*this.packet:.09+.08*wobble;
+        const mismatch=(rotor-(p.rotors-1)*.5)*(p.header==='unequal'?.114:.038);
+        this.drift=.72*this.drift+this.noise()*(.0016+.006*rough);
+        this.strength=(1+rough*(charge-1))*(1+mismatch+wobble*(.03+.055*this.texture+rough*.18));
+        this.ripple=(strong?.056:-.044)+.052*wobble;
+        e.lastPulseAmplitude=this.strength*e.fuel;
+        e.events++;
+        const fraction=this.phase/advance;
+        // Pumping continues on a closed throttle, without firing.
+        const pressure=e.lastPulseAmplitude+this.coast*(.24+.52*speed);
+        impulse+=pressure*fraction;
+        this.pending=pressure*(1-fraction);
+        this.envelope=pressure;
+      }
+      const body=this.body.tick(impulse),bark=this.bark.tick(impulse);
+      const crack=this.crack.tick(impulse),edge=this.edge.tick(impulse);
+      const throat=this.throat.tick(impulse),bell=this.bell.tick(impulse);
+      this.envelope*=decay;
+      this.air+=airFollow*(this.noise()-this.air);
+      this.mist+=.09*(this.air-this.mist);
+      const rasp=(this.air-.8*this.mist)*this.envelope*(.46+1.16*this.texture);
+      const bite=this.open+.35*this.port;
+      const pulses=body*.74+bark*.61+crack*(.27+.31*bite)+this.shell.tick(impulse)*(.13+.21*bite)
+        +edge*(.07+.19*bite)+rasp*(.55+.81*bite);
+      // As pulses merge, keep the first four exhaust orders phase locked.
+      // Increasing gas velocity transfers energy to the upper orders and
+      // exposes the sharper inlet harmonics, especially on open trumpets.
+      const angle=tau*this.phase,s1=Math.sin(angle),c1=Math.cos(angle);
+      const s2=2*c1*s1,s3=2*c1*s2-s1,s4=2*c1*s3-s2;
+      const rise=speed*speed*(3-2*speed);
+      const fill=(e.fuel*(.36+.64*load)+.54*this.coast)*rise;
+      const s5=2*c1*s4-s3,s6=2*c1*s5-s4,s7=2*c1*s6-s5,s8=2*c1*s7-s6;
+      const upper=clamp((sr*.46/Math.max(1,hz)-8)/2,0,1);
+      const shaft=tau*(e.events%p.rotors+this.phase)/p.rotors;
+      const growl=p.rotors>1?Math.sin(shaft*(p.rotors-1))*.28+Math.sin(shaft*(p.rotors+1))*.20:0;
+      const treble=upper*(s5*.41-s6*.34-s7*.23+s8*.20);
+      const howl=fill*(growl+s1*.66+s2*(.31+.33*bite)+s3*(.16+.42*bite)+s4*(.08+.29*bite)+
+        treble*(.32+.76*bite)+rasp*(.34+.46*bite));
+      const level=e.active*(.047+.042*load)*Math.min(1.28,Math.sqrt(46/Math.max(1,hz)));
+      const direct=level*pulses*(1-.18*rise)+e.active*.059*howl;
+      const note=direct-.34*this.primary[this.primaryIndex]+.26*this.collector[this.collectorIndex];
+      this.primary[this.primaryIndex]=direct;this.collector[this.collectorIndex]=direct;
+      if(++this.primaryIndex===this.primary.length)this.primaryIndex=0;
+      if(++this.collectorIndex===this.collector.length)this.collectorIndex=0;
+      const induction=level*(.31+.62*load)*(throat*.67+bell*.32+rasp*.32)+
+        e.active*.05*fill*(s2-.68*s3+.46*s4+.37*treble);
+      const carried=this.coast*speed;
+      const casing=level*(crack*.19+edge*.14)+e.active*speed*(.008*Math.sin(shaft*3)+
+        carried*(.023*Math.sin(shaft*2)+.018*Math.sin(shaft*3)+.035*this.mist));
+      e.transitionL*=1-fade;e.transitionR*=1-fade;e.transitionI*=1-fade;e.transitionM*=1-fade;e.transitionP*=1-fade;
+      left[i]=e.lastL=note+e.transitionL;
+      e.lastR=note+e.transitionR;if(right)right[i]=e.lastR;
+      inlet[i]=e.lastI=induction*this.inletGain+e.transitionI;
+      caseSound[i]=e.lastM=casing+e.transitionM;
+      e.lastProp=e.transitionP;if(air)air[i]=e.lastProp;
+    }
+  }
+}
+
+// A four-stroke diesel has one compression firing per cylinder per 720°.
+// Keep injection, the pressure front, exhaust opening and valve seating on the
+// same crank clock. Structure-borne impacts do not go through the silencer.
+class CompressionVoice {
+  constructor(p,sr) {
+    const scale=Math.sqrt(80/p.bore)*(p.alloy?1.115:1), size=p.stroke/100;
+    this.opposed=p.bankLayout?.startsWith('flat');
+    this.bankGain=this.opposed?.48:p.bankLayout==='v8'&&p.crank!=='flatplane'?.52:.34;
+    this.large=clamp((p.stroke-100)/83,0,1);
+    const mode=(hz,ms)=>new PortMode(sr,hz,ms*.001);
+    // Two collector resonances follow the actual cylinder order, including
+    // adjacent firings on one bank. The pressure sum survives a mono mix.
+    this.bankA=mode((this.opposed?141:102)/size,11*size);
+    this.bankB=mode((this.opposed?167:116)/size,10*size);
+    this.stack=mode(109/size,7.4*size);
+    this.pipe=mode(211*(1-.09*p.manifold)/size,6.3*size);
+    this.bark=mode(435/size,4.7*size);
+    this.lip=mode(924/size,2.3*size);
+    this.head=mode(1080*scale,3.4/scale);
+    this.liner=mode(2190*scale,1.75/scale);
+    this.ping=mode(4090*scale,1.3/scale);
+    this.skirt=mode(545*scale,4.5/scale);
+    this.pump=mode((p.mechanical?2970:3570)*scale,1.5);
+    this.seat=mode(1610*scale,1.9);
+    this.inlet=mode(322*(1+.21*p.runner)/size,6.2*size);
+    this.chest=mode(144/size,10*size);
+    this.slap=mode((p.mechanical?815:1360)*scale,2.1/scale);
+    this.valve=mode((p.mechanical?4220:2400)*scale,1.7/scale);
+    this.bell=mode(6120*scale,1.1);
+    this.caseLow=mode(375*scale,4/scale);
+    // Air continues through an unthrottled diesel with the injectors off.
+    // Compression reactions excite the crankcase even on a trailing throttle.
+    this.compression=mode(176/size,(p.mechanical?3.9:6.4)*size);
+    // Short, overlapping bands of structural noise rather than a sustained
+    // tone. The VE pump and the much larger unit-injected six ring differently.
+    this.cover=mode(p.mechanical?1190:645,1.7);
+    this.rocker=mode(p.mechanical?1020:915,1.2);
+    this.bed=mode(p.mechanical?405:248,3.2);
+    this.clatter=0;this.engage=0;this.snap=0;this.meshPhase=0;
+    // Broad compressor / duct resonances. Turbulence excites these bands
+    // after spool-up and persists briefly after the rack closes.
+    this.diffuser=mode(1380,1.25);
+    this.scroll=mode(1810,1.16);
+    this.tip=mode(4740,.64);
+    this.plenum=mode(943,1.25);
+    this.returnAir=0;
+    this.mechGain=p.system==='indirect'?1.08:p.mechanical?1.45:p.system==='rail'?.34+.36*this.large:this.large*1.15;
+    this.driveLevel=p.drive==='chain'?.8:p.drive==='belt_chain'?.7:1;
+    this.tappetLevel=p.head==='dohc'?.83:1;
+    this.secondWhirl=0;
+    this.drive=mode(380*scale,4.1);
+    this.starterGear=mode(405*scale,4.8);
+    this.pinion=mode(930*scale,3.1);
+    this.wasCranking=false;this.clunk=0;this.motor=0;
+    this.caseLP=0;this.pipeLP=0;this.motion=0;
+    this.airMass=1;this.freewheel=0;this.vent=0;this.ventTail=0;this.fanPhase=0;this.fanWind=0;
+    this.retarder=mode(320/size,5.6);
+    this.brakeEdge=mode(740/size,3.5);
+    this.gearCase=mode(540*scale,3.7);
+    this.slow=0;this.spray=0;this.tick=0;this.hunt=0;
+    this.phase=0;this.drift=0;this.air=0;this.metal=0;
+    this.blow=0;this.ring=0;this.whirl=0;this.turbo=0;this.seed=7591;
+    // Valve and pump impacts continue on fuel cut.
+    // Store fractional event positions and advance them in firing intervals.
+    // A valve can close more than half a four-stroke cycle after injection.
+    // Keep its slot alive for large cylinder counts too.
+    this.queue=Array.from({length:Math.max(4,Math.ceil(.57*p.cylinders))},()=>({bank:0,front:-1,open:-1,seat:-1,slap:-1,tap:-1,release:-1,braking:0,side:0,charge:0,hit:0,trim:1}));
+  }
+  noise(){
+    this.seed=(Math.imul(1664525,this.seed)+1013904223)>>>0;
+    return this.seed/2147483648-1;
+  }
+  render(e,outputs){
+    const [left,intake,block,right,air]=outputs,p=e.profile,t=e.target,d=t.diesel;
+    const sr=e.sr, tau=2*Math.PI;
+    const follow=1-Math.exp(-1/(sr*.026)),fade=1-Math.exp(-1/(sr*.012));
+    const envelope=Math.exp(-1/(sr*.006)),impact=Math.exp(-1/(sr*.0026));
+    const airPole=1-Math.exp(-tau*2350/sr),metalPole=1-Math.exp(-tau*5400/sr);
+    const rpm=finite(t.rpm,p.idle,0,p.redline),dose=finite(d?.dose,0,0,1.5);
+    const airMass=finite(d?.airCharge,1,.3,3);
+    const release=clamp((d?.brakeNm??0)/(p.cylinders*(p.bore/100)**2*p.stroke*.18),0,1.5);
+    const texture=finite(t.texture,.62,0,1),cold=finite(t.cold,0,0,1);
+    const intakeLevel=finite(t.intakeLevel,1,0,2.2),turboLevel=finite(t.turboLevel,.6,0,2.2);
+    const cut=t.fuelCut||t.ignitionCut||!d||d.mg<=0;
+    const sprayStrength=cut?0:Math.min(1,dose/.045);
+    const turbo=p.charged?finite(t.shaftRpm,0,0,220000)/p.turboRpm:0;
+    const large=this.large, pump=p.mechanical, pd=p.system==='unit' && p.cylinders===4;
+    const delay=finite(d?.delayDeg,3,0,30),advance=finite(d?.advance,8,-5,30);
+    const duration=finite(d?.duration,10,4,50),pilot=finite(d?.pilot,0,0,.15);
+    const rise=finite(d?.rise,1,0,28);
+    const cranking=!!d?.cranking, catching=1-(d?.catchFraction??1);
+    if(cranking!==this.wasCranking){
+      if(cranking)this.engage=Math.round(.055*sr);
+      else {this.clunk=2.2;this.snap=1.3;}
+      if(cranking){
+        e.rpm=rpm;this.phase=.62;this.drift=0;
+        for(const q of this.queue)q.front=q.open=q.seat=q.slap=q.tap=q.release=-1;
+      }
+      this.wasCranking=cranking;
+    }
+    if(d?.held && !e.events)e.rpm=rpm;
+    const step=p.cylinders/720;
+    const blockPole=1-Math.exp(-tau*(pump?2900:2080)/sr),pipePole=1-Math.exp(-tau*1850/sr);
+    const motion=clamp((rpm-p.idle)/(p.redline-p.idle),0,1);
+    const velocity=Math.pow(motion,.74);
+    const decay=Math.exp(-1/(sr*(pump?.005:.0065)));
+    const wear=this.mechGain*(.77+.41*texture);
+    const breathing=(p.open?1.62:1)*(1+.075*p.runner);
+    const camTap=(1+.17*Math.abs(p.cam))*this.tappetLevel;
+    for(let i=0;i<left.length;i++){
+      e.active+=((t.active?1:0)-e.active)*fade;
+      e.rpm+=(rpm-e.rpm)*follow;
+      e.load+=((cut?0:Math.max(0,dose-.067))-e.load)*follow;
+      this.airMass+=(airMass-this.airMass)*follow;
+      this.vent+=(release-this.vent)*fade;
+      this.freewheel+=((cranking?0:1-sprayStrength)-this.freewheel)*fade;
+      this.turbo+=(turbo-this.turbo)*follow;
+      this.motion+=(velocity-this.motion)*follow;
+      const speed=e.rpm/p.redline, hz=e.rpm/60*p.cylinders*.5;
+      const inc=hz/sr*(1+this.drift);
+      this.phase+=inc;
+      let bank=0,vent=0,squeeze=0,injection=0,front=0,open=0,seat=0,slap=0,tap=0;
+      if(this.phase>=1){
+        this.phase--;
+        const index=e.events%p.cylinders, q=this.queue[e.events%this.queue.length];
+        q.bank=p.sides?.[index]??0;
+        const wobble=this.noise(),idle=clamp((p.idle*1.65-e.rpm)/(p.idle*.65),0,1);
+        // Repeatable cylinder balance and small cycle-to-cycle changes.
+        const scatter=(pump?.31:pd?.172:.21)+cold*.13;
+        const balance=(1+catching*wobble*.51)*(1+scatter*(Math.sin(index*2.399)+wobble*(.31+idle*.67)));
+        // Small differences in the transmission of each impact from front
+        // to rear of the block keep the cam cadence audible at constant speed.
+        q.trim=1+.41*Math.cos(index*tau/p.cylinders)+.19*wobble;
+        this.hunt=.78*this.hunt+.22*this.noise();
+        const jitter=this.noise()*(1+idle*(pump?6:3));
+        q.slap=(advance+8+large*6+jitter)*step;
+        q.release=Math.max(1,advance-2)*step;
+        q.braking=this.vent*(.94+.1*wobble);
+        q.tap=(pd?52+jitter*3:pump?72+jitter*2:39+jitter*3)*step;
+        this.drift=d?.held?0:this.hunt*(.005+(pd?.125:.022)*idle)+wobble*(.005+idle*(pd?.054:pump?.021:.014)+cold*.019);
+        squeeze=(this.motion+.95*catching)*(.74+.31*speed)*(.93+.14*wobble);
+        injection=sprayStrength*balance*(pump?1.15:pd?1:.76)*p.nozzle;
+        q.front=Math.max(.4,delay+jitter*.28)*step;
+        q.open=(advance+132-6*p.cam+duration*.13+1.7*wobble)*step;
+        q.seat=(advance+365+jitter*2)*step;
+        q.hit=(p.system==='indirect'?.72:p.system==='rail'?.87:1)*sprayStrength*balance*(.41+Math.sqrt(rise*.11))*(1+.55*cold)*(1-1.6*pilot)*q.trim;
+        // Skirt reversal follows piston speed and side thrust. Only the
+        // pressure-driven portion disappears when the rack closes.
+        const pistonSpeed=p.stroke*e.rpm/30000;
+        q.side=q.hit+(.14+.064*pistonSpeed+.62*this.freewheel)*this.motion*(1+.28*cold)*q.trim;
+        // Pumping pulses depend on through-flow, not net shaft work.
+        const airVelocity=this.motion*Math.sqrt(this.airMass)*(pd?1:.76+.24*this.motion);
+        const pumped=.16+.12*speed+(pd?.95:pump?.65:.64)*airVelocity*(1-.34*Math.min(1,e.load));
+        const fired=(1.18+.15*large)*e.load*(1+.004*(duration-15));
+        q.charge=balance*(pumped+fired*(1-.41*this.motion));
+        e.lastPulseAmplitude=q.hit;
+        e.events++;
+      }
+      for(let j=0;j<this.queue.length;j++){
+        const q=this.queue[j];
+        if(q.front>=0 && (q.front-=inc)<0)front+=q.hit;
+        if(q.release>=0 && (q.release-=inc)<0)vent+=q.braking;
+        if(q.open>=0 && (q.open-=inc)<0){open+=q.charge;bank+=q.charge*q.bank;}
+        if(q.seat>=0 && (q.seat-=inc)<0)seat+=q.trim;
+        if(q.slap>=0 && (q.slap-=inc)<0)slap+=q.side*(.58+.44*this.noise());
+        if(q.tap>=0 && (q.tap-=inc)<0)tap+=q.trim*(.55+.48*this.noise());
+      }
+      const white=this.noise();
+      this.air+=(white-this.air)*airPole;
+      this.metal+=(white-this.metal)*metalPole;
+      const hiss=this.metal-this.air;
+      this.slow+=.032*(this.air-this.slow);
+      this.spray=this.spray*impact+slap+.5*seat;
+      this.tick=this.tick*impact+tap;
+      this.ring=this.ring*impact+front+.34*injection;
+      this.blow=this.blow*envelope+open;
+      // Long, low-frequency expansion and a turbulent pressure front. The
+      // relative level of the two grows with delivered work at fixed RPM.
+      const tail=(pump?.47:.83)*this.stack.tick(open)+.61*this.pipe.tick(open)+
+        (.37+.36*e.load)*this.bark.tick(open)+(.21+.21*e.load)*this.lip.tick(open);
+      const flow=(this.air+.68*this.slow)*this.blow*(.34+.7*e.load+.14*this.motion)*(.43+.8*texture);
+      const casing=this.skirt.tick(front)*.52+this.head.tick(front)*.68+
+        this.liner.tick(front)*(.62+.26*texture)+this.ping.tick(front)*(.14+.21*texture);
+      const gear=this.driveLevel*this.pump.tick(injection)*(pump?.58:.42)+this.seat.tick(seat)*(.21+.04*p.valves);
+      const slapSound=this.slap.tick(slap)*.64+this.bell.tick(slap)*.29+this.caseLow.tick(slap)*.4;
+      const taps=this.valve.tick(tap)*camTap*(pump?.53:pd?.36:.4);
+      const chatter=slapSound+taps+hiss*(this.tick+this.spray)*1.56;
+      const shaft=tau*((e.events%p.cylinders)+this.phase)*2/p.cylinders;
+      const rattle=hiss*this.ring*(.84+1.37*texture);
+      const vibration=this.chest.tick(open)*(.13+.24*large)+
+        (Math.sin(shaft)+.43*Math.sin(shaft*2))*(.041+.095*large)*(.5+e.load);
+      const rotating=(pump?.46:.78)*this.compression.tick(squeeze)+.48*this.drive.tick(squeeze)+
+        this.motion*(.105*Math.sin(shaft*2)+.065*Math.sin(shaft*3));
+      const filling=breathing*(this.inlet.tick(open)+this.air*(.06+.19*this.motion+.31*e.load));
+      // Retain the rise in event density at speed. Separate headroom for
+      // sustained firing from inertia-driven impacts on a motored engine.
+      const norm=Math.sqrt(38/Math.max(26,hz));
+      const motionGain=1+this.motion*(1-Math.min(1,e.load));
+      const mechanicalGain=norm*(1+(pump?.44:.59)*(motionGain-1)*this.motion);
+      this.ventTail=this.ventTail*impact+vent;
+      const brakePulse=this.retarder.tick(vent)*2.3+this.brakeEdge.tick(vent)*2+
+        this.ventTail*(this.air*5+2.2*hiss);
+      const growl=norm*((tail+flow)*(1+.24*(motionGain-1))+brakePulse)+vibration;
+      const mesh=this.gearCase.tick((tap+.42*seat)*this.motion)*(.21+.18*large);
+      // Shaft-driven cooling fan, strongest on the industrial six. Blade
+      // passage modulates broadband airflow rather than a pure whistle.
+      this.fanPhase=(this.fanPhase+e.rpm*(pd?0:pump?7:9)/(60*sr))%1;
+      this.fanWind+=(this.air-this.fanWind)*airPole*.19;
+      const fan=(pd?0:pump?.8:1.65)*this.motion*speed*
+        (this.fanWind+.32*this.air)*(.92+.23*Math.sin(tau*this.fanPhase));
+      // Short solenoid impacts and rough gear noise pulse with the starter
+      // load. The pinion disengages as the first cylinders fire.
+      this.motor+=((cranking?1:0)-this.motor)*fade;
+      this.meshPhase=(this.meshPhase+e.rpm*(pump?106:126)/(sr*60))%1;
+      if(this.engage>0 && --this.engage===0){this.clunk=2.6;this.snap=2.7;}
+      this.snap*=envelope;
+      const grinding=this.motor*(.38+.22*Math.sin(tau*this.phase))*(white+.42*this.air+
+        .14*Math.sin(tau*this.meshPhase+1.45*Math.sin(tau*this.phase)))+this.snap*white;
+      this.clatter=this.clatter*decay+.52*vent+.74*front+.36*slap+.24*seat+.22*tap+.35*squeeze;
+      const surface=white*(this.clatter+.12*this.motion)*Math.sqrt(48000/sr);
+      const casting=this.cover.tick(.19*surface+.46*front+.35*slap)+
+        this.rocker.tick(.185*surface+.32*tap+.22*seat)+this.bed.tick(.074*surface+.31*front+.15*squeeze);
+      const impacts=wear*(pump?1:.83+.17*e.load)*(casting+surface*(pump?.91:.55)+this.ring*hiss*2.35);
+      const starter=this.starterGear.tick(this.clunk+grinding*.08)+
+        this.pinion.tick(this.clunk*.63+grinding*.145)+grinding*1.24;
+      this.clunk=0;
+      const rolling=1+this.freewheel*this.motion*(pump?.46:pd?.2:.29);
+      const structure=starter+fan+mechanicalGain*rolling*(mesh+impacts+.85*casing+gear+.72*rattle+vibration*.68+chatter+rotating);
+      this.caseLP+=(structure-this.caseLP)*blockPole;
+      this.pipeLP+=(growl-this.pipeLP)*pipePole;
+      const collectorA=p.sides?this.bankA.tick((open-bank)*.5):0;
+      const collectorB=p.sides?this.bankB.tick((open+bank)*.5):0;
+      const split=e.active*norm*this.bankGain*.057;
+      const exhaust=e.active*(.042+.009*large+.008*speed)*(.22*growl+.78*this.pipeLP)*(1+(pd?.23:.06)*this.motion*(1-Math.min(e.load,1)));
+      const mechanical=e.active*(.062+.018*large)*(.32*structure+.68*this.caseLP);
+      const induction=e.active*intakeLevel*.049*mechanicalGain*filling;
+      this.whirl=(this.whirl+this.turbo*p.turboRpm/(60*sr))%1;
+      let whistle=Math.sin(tau*this.whirl)+.33*Math.sin(tau*2*this.whirl);
+      if(p.twins){
+        this.secondWhirl=(this.secondWhirl+this.turbo*p.turboRpm*1.017/(60*sr))%1;
+        const second=p.sequential?clamp((speed-.4)/.23,0,1):1;
+        whistle=(1-.28*second)*whistle+.51*second*Math.sin(tau*this.secondWhirl);
+      }
+      let rush=0;
+      if(large>.65){
+        // Turbine pitch follows shaft speed. Keep the louder, diffuse rush
+        // under load independent from the pitched component on coast-down.
+        const spill=Math.max(0,this.turbo-e.load);
+        this.returnAir+=(spill-this.returnAir)*follow;
+        const turbulence=white*Math.sqrt(48000/sr)*(.94+.06*Math.sin(tau*this.whirl));
+        const band=.24*this.plenum.tick(turbulence)+.17*this.diffuser.tick(turbulence)+
+          .19*this.scroll.tick(turbulence)+.17*this.tip.tick(turbulence);
+        rush=(.16+.84*this.turbo)*(.96*e.load+1.34*this.returnAir)*(.044*band+.081*hiss);
+      }
+      const spool=e.active*turboLevel*this.turbo*(p.open?1.32:1)*(1-.1*p.vane)*
+        ((pd?.023:pump?.016:.019)*(.17+.52*e.load)*whistle+.085*this.air+rush);
+      e.transitionL*=1-fade;e.transitionR*=1-fade;e.transitionI*=1-fade;e.transitionM*=1-fade;e.transitionP*=1-fade;
+      left[i]=e.lastL=exhaust+split*(collectorA+.27*collectorB)+e.transitionL;
+      e.lastR=exhaust+split*(collectorB+.27*collectorA)+e.transitionR;if(right)right[i]=e.lastR;
+      intake[i]=e.lastI=induction+e.transitionI;
+      block[i]=e.lastM=mechanical+e.transitionM;
+      e.lastProp=spool+e.transitionP;if(air)air[i]=e.lastProp;
+    }
+  }
+}
+
+// Starter shaft, gear case and unlit cylinders. Driven by the same shaft
+// and cylinder events as the exhaust, except during free inertia wind-up.
+class AircraftMechanics {
+  constructor(p,sr){
+    this.sr=sr;this.seed=331+p.cylinders;
+    const size=clamp(Math.sqrt(p.perCylinderL),.68,1.85);
+    this.caseMode=new PortMode(sr,347/size,.012);
+    this.lash=new PortMode(sr,1190/size,.005);
+    this.chest=new PortMode(sr,125/size,.010);
+    this.port=new PortMode(sr,(p.openStubs?213:156)/size,.008);
+    this.hub=new PortMode(sr,168/size,.014);
+    this.bark=new PortMode(sr,(p.openStubs?335:195)/size,.016);
+    this.uneven=p.radial?.52:p.rotary?.6:.34;
+    this.burst=this.breath=this.roller=0;
+    this.valve=p.sleeve?.28:1;
+    this.gain=clamp(size,.82,1.33)*Math.sqrt(6/p.cylinders);
+    this.follow=1-Math.exp(-1/(sr*.023));
+    this.fast=1-Math.exp(-2*Math.PI*1950/sr);
+    this.slow=1-Math.exp(-2*Math.PI*180/sr);
+    this.release=Math.exp(-1/(sr*.028));
+    this.speed=this.fastNoise=this.slowNoise=this.body=this.mesh=this.wander=0;
+    this.hit=this.pump=this.stroke=this.chatter=this.tail=0;
+    this.pressure=this.pulseLow=0;
+    this.pulseDecay=Math.exp(-1/(sr*.012));
+    this.state='running';this.engaged=false;this.first=false;
+  }
+  noise(){this.seed=(Math.imul(this.seed,1664525)+1013904223)>>>0;return this.seed/2147483648-1;}
+  update(t){
+    const engaged=t.starterEngaged??(t.starter>0 && t.rpm>0);
+    const state=t.aircraftState??(t.starter>0?(engaged?'cranking':'energizing'):
+      t.firing===0?(t.rpm?'stopping':'stopped'):(t.firing??1)<1?'catching':'running');
+    if(state!==this.state){
+      if(state==='stopping'||state==='stopped')this.burst=this.breath=0;
+      if(state==='energizing'||state==='cranking')this.hit+=.38;
+      if(state==='catching')this.first=true;
+      if(state==='stopping')this.hit+=.32;
+      if(state==='stopped'&&this.state==='stopping')this.hit+=.23;
+      this.state=state;
+    }
+    if(engaged!==this.engaged)this.hit+=engaged?.76:-.46;
+    this.engaged=engaged;
+    if(state!=='stopped'&&state!=='running')this.tail=this.sr*.42;
+  }
+  catchStrength(firing){
+    if(firing===0)return 0;
+    const lit=this.first||this.noise()*.5+.5<firing;
+    this.first=false;
+    if(lit){
+      this.burst=this.gain*(1-firing)**1.5*(.9+.36*this.noise());
+      this.breath=Math.min(1.2,this.breath+this.burst);
+    }
+    return lit?1+(1-firing)*(1.4+.45*this.noise()):0;
+  }
+  compress(rpm,unlit){
+    const level=unlit*this.gain*(.82+this.uneven*this.noise())*clamp(rpm/85,0,1);
+    this.stroke+=level*clamp(1.04-rpm/1520,.15,1);
+    this.pump=Math.min(1.55,this.pump+level*.85);
+    this.pressure+=level*.34;
+  }
+  sample(t,rpm){
+    if(this.state==='running'||this.state==='stopped')this.tail--;
+    const n=this.noise();
+    this.fastNoise+=(n-this.fastNoise)*this.fast;
+    this.slowNoise+=(this.fastNoise-this.slowNoise)*this.slow;
+    this.body+=(this.slowNoise-this.body)*this.slow;
+    const band=this.fastNoise-this.slowNoise;
+    // Brush noise and short, irregular contact impulses. A loaded pinion
+    // slows down as each compression comes round. No sustained sine tone.
+    const motor=this.state==='stopped'?0:(t.starterSpeed??t.starter??0);
+    this.speed+=(motor-this.speed)*this.follow;
+    this.wander+=(n-this.wander)*this.follow;
+    const free=t.starterType==='inertia'&&!this.engaged;
+    const speed=this.speed*(1+this.wander*1.8-.09*this.pump);
+    this.mesh+=speed*(free?268:186)/this.sr;
+    this.roller+=speed*(free?99:76)/this.sr;
+    let bearing=0;
+    if(this.roller>=1){this.roller-=1+.16*n;bearing=speed*(.21+.11*n);}
+    let tooth=0;
+    if(this.mesh>=1){this.mesh-=1+.135*n;tooth=speed*(.096+.067*n);}
+    const drive=speed*(free?.67:.63);
+    this.chatter+=Math.abs(this.hit);
+    // Round off each compression impulse before radiating it through the
+    // case. Distinct slow chuffs merge into airflow at flight RPM.
+    this.pressure*=this.pulseDecay;
+    this.pulseLow+=(this.pressure-this.pulseLow)*this.slow;
+    const strike=this.hit*.72+this.stroke*.106+tooth;
+    const casing=this.caseMode.tick(strike+band*(this.pump*.003+drive*.011));
+    const gear=this.lash.tick(this.hit+tooth*.62+this.stroke*.13*this.valve);
+    const hub=this.hub.tick(bearing);
+    const chest=this.chest.tick(this.stroke+.72*this.hit);
+    const bark=this.bark.tick(this.burst);
+    const rush=this.breath*(.027*band+.22*this.body);
+    const port=this.port.tick(this.stroke);
+    this.block=.37*casing+.16*gear+.15*chest+.32*hub+.33*(this.pressure-this.pulseLow)+band*(.145*drive+.25*this.chatter+.031*this.valve*this.pump)
+      +this.slowNoise*.46*drive;
+    this.inlet=this.pump*(.049*band+.33*this.body)+port*.046;
+    this.puff=.0055*port+.0035*chest+this.pump*(.075*this.body+.0014*band)+.056*bark+rush;
+    this.burst=0;this.breath*=this.release;
+    this.wash=this.body*this.pump*clamp(rpm/1200,0,1);
+    this.hit=this.stroke=0;this.chatter*=this.release;this.pump*=this.release;
+  }
+}
+
+// Marine sound is coupled to the cylinder clock. Water in the outlet can
+// discharge after ignition stops. Neither a hull nor a prop is an air rotor.
+class MarineVoice {
+  constructor(p,sr){
+    this.sr=sr;this.redline=p.redline;this.seed=4091+p.cylinders;
+    this.small=p.twoStroke&&p.displacementL<.4;
+    this.hand=p.hotBulb||this.small||p.cylinders<=2;
+    this.water=p.wet||p.submerged;
+    this.hot=p.hotBulb;
+    const size=clamp(p.perCylinderL**.32,.56,1.7);
+    this.crankAngle=this.flutter=this.oil=this.impulse=0;
+    this.speedFactor=clamp(1.7/p.cylinders,.12,1);
+    this.bearing=new PortMode(sr,396/size,.009);
+    this.manifold=new PortMode(sr,clamp(145/size,73,250),.041);
+    this.plume=new PortMode(sr,clamp(83/size,47,120),.047);
+    this.weight=clamp(Math.sqrt(3/p.cylinders),.35,1.32);
+    this.crank=new PortMode(sr,235/size,.011);
+    this.caseMode=new PortMode(sr,670/size,.005);
+    this.bed=new PortMode(sr,105/size,.021);
+    this.throat=new PortMode(sr,173/size,.022);
+    this.stack=new PortMode(sr,clamp(195/(.7+p.tailpipe*.42),64,310),.016);
+    this.gulps=[95,136,202,283].map(hz=>new PortMode(sr,hz/Math.sqrt(size),.011));
+    const pole=hz=>1-Math.exp(-2*Math.PI*hz/sr);
+    this.broad=pole(1250);this.mid=pole(340);this.deep=pole(115);
+    this.fall=Math.exp(-1/(.042*sr));this.long=Math.exp(-1/(.113*sr));
+    this.brush=this.band=this.low=this.waterMass=this.bubbles=0;
+    this.hit=this.motor=this.mesh=this.stroke=this.fire=this.vent=this.tick=0;
+    this.lash=this.delay=this.late=this.knock=this.wake=0;
+    this.mode='running';this.first=false;this.gear=undefined;
+  }
+  noise(){this.seed=(Math.imul(this.seed,1664525)+1013904223)>>>0;return this.seed/2147483648-1;}
+  update(m){
+    const mode=m?.state??'running';
+    if(mode!==this.mode){
+      if(mode==='cranking')this.hit+=.47;
+      if(mode==='catching'){this.first=true;this.hit-=.25;}
+      if(mode==='coasting')this.hit+=.24;
+      if(mode==='stopped'&&this.mode==='coasting')this.hit+=.38;
+      this.mode=mode;
+    }
+    if(m&&this.gear!==undefined&&this.gear!==m.neutral&&mode==='running')this.hit+=.48;
+    this.gear=m?.neutral;
+  }
+  catchStrength(f){
+    if(!f)return 0;
+    const lit=this.first||this.noise()*.5+.5<f;
+    this.first=false;
+    return lit?1+(1-f)*1.15:0;
+  }
+  event(rpm,amplitude){
+    const strength=this.weight*(.87+.21*this.noise());
+    const pressure=strength*clamp(rpm/75,0,1)*clamp(1.18-rpm/2300,.27,1);
+    this.stroke+=pressure;
+    const energy=Math.min(1.6,Math.max(0,amplitude))*strength;
+    this.fire+=energy;
+    this.knock+=energy*(this.hot?1.6:.55);
+    this.flutter=.58*this.flutter+.42*this.noise();
+    this.vent=Math.min(2,this.vent+pressure*.81+energy*.53);
+    // Unloaded bearing knock on the return stroke and delayed discharge
+    // through the water jacket. A paired twin shares the same impulse.
+    if(!this.delay)this.delay=Math.round(this.sr*clamp(19/Math.max(1,rpm),.012,.17));
+    this.late+=pressure*.65+energy*.26;
+    if(this.water)this.waterMass=Math.min(1.55,this.waterMass+.92*energy+.12*pressure);
+  }
+  sample(t,rpm,propLoad){
+    const n=this.noise();
+    this.brush+=(n-this.brush)*this.broad;
+    this.band+=(this.brush-this.band)*this.mid;
+    this.low+=(this.band-this.low)*this.deep;
+    const hiss=this.brush-this.band;
+    const motion=clamp(rpm/130,0,1),speed=clamp(rpm/this.redline,0,1);
+    const m=t.marine;
+    this.motor+=((m?.starterSpeed??0)-this.motor)/(this.sr*.021);
+    this.mesh+=this.motor*(this.small?94:this.hand?27:210)/this.sr;
+    this.crankAngle=(this.crankAngle+rpm/(60*this.sr))%1;
+    const strokePhase=.5+.5*Math.cos(2*Math.PI*this.crankAngle);
+    const rotating=motion*(.18+.82*strokePhase**3)*this.speedFactor;
+    // A slow flywheel exposes bearings and the hollow return stroke
+    // between firings. The casing responds to each distinct pressure rise.
+    this.oil+=(this.low-this.oil)*this.deep*.42;
+    this.impulse=this.fire+this.impulse*this.fall;
+    let contact=0;
+    if(this.mesh>1){this.mesh-=1+.23*n;contact=this.motor*(this.hand?.21+.11*n:.15+.072*n);}
+    if(this.delay&&--this.delay===0){
+      this.lash=this.late;this.late=0;
+      if(this.water)this.bubbles=Math.min(1.4,this.bubbles+this.waterMass);
+    }
+    const impulse=this.hit+this.stroke*.25+this.fire*.36+contact*.55;
+    const caseHit=this.caseMode.tick(impulse+.45*this.lash+contact);
+    const iron=this.crank.tick(this.hit+.24*this.stroke+contact+.17*this.lash);
+    const bearing=this.bearing.tick(.32*this.lash+.13*this.hit+.01*hiss*rotating);
+    const gulp=this.manifold.tick((this.lash*.44+this.fire*.57)*(1+this.flutter*.48));
+    const plume=this.plume.tick(this.fire*.65+this.stroke*.19);
+    const body=this.bed.tick(impulse+.22*this.lash);
+    const stack=this.stack.tick(this.fire+.18*this.stroke);
+    const breath=this.throat.tick(.41*this.stroke+.25*this.lash);
+    this.tick+=Math.abs(this.hit)+.26*this.lash;
+    this.wake+=(propLoad*motion-this.wake)/(this.sr*.12);
+    this.block=.23*caseHit+.33*iron+.18*body+.22*bearing+
+      hiss*(.18*this.tick+.086*this.knock+.048*this.motor)+this.band*(.14*this.motor+.025*motion+.15*rotating);
+    this.inlet=.112*breath+this.vent*(.062*hiss+.32*this.low)+rotating*.43*this.low;
+    this.pressure=stack*(this.hot?.046:.013)+this.speedFactor*(.019*gulp+.025*plume)
+      +this.vent*(.044*this.low+.002*hiss)+.054*this.oil*rotating
+      +this.oil*Math.min(1.4,this.impulse)*.18;
+    this.splash=0;
+    if(this.water){
+      // Finite clusters of bubbles, with different sizes and intervals.
+      const chance=this.bubbles*(62+42*speed)/this.sr;
+      const bubble=this.noise()+1<2*chance?Math.floor((this.noise()+1)*2):-1;
+      for(let k=0;k<4;k++)this.splash+=this.gulps[k].tick(k===bubble?this.bubbles*(.5+.4*this.noise()):0);
+      this.splash=.013*this.splash+this.bubbles*(.022*this.band+.003*hiss);
+    }
+    this.splash+=this.wake*(.039*this.low+.008*this.band);
+    this.hit=this.fire=this.stroke=this.lash=0;
+    this.vent*=this.long;this.tick*=this.fall;this.knock*=this.fall;
+    this.waterMass*=this.long;this.bubbles*=this.long;
+  }
+}
+
 export class EngineAcousticModel {
   constructor(sr=48000){this.sr=sr;this.phase=0;this.slot=0;this.events=0;this.seed=713;this.rpm=900;this.throttle=0;this.load=0;this.active=0;this.fuel=1;this.cut=false;this.target={rpm:900,throttle:0,load:0,active:false};this.configure(acousticProfileFor({engineLayout:'i4'}));this.huntPhase=0;this.drivePhase=0;this.pumpPhase=0;this.injectorEnv=0;this.pumpEnv=0;this.rippleRpm=0;this.lastPulseAmplitude=0;}
   configure(profile){
@@ -651,15 +1279,21 @@ export class EngineAcousticModel {
     this.transitionP=this.lastProp??0;
     this.transitionI=this.lastI??0;this.transitionM=this.lastM??0;this.active=0;
     this.profile=profile;this.slot=0;this.phase=0;this.index=0;
+    this.boat=profile.marine?new MarineVoice(profile,this.sr):null;
+    this.airStart=profile.plane?new AircraftMechanics(profile,this.sr):null;
+    this.special=profile.layout==='compression'?new CompressionVoice(profile,this.sr):
+      profile.layout==='rotary2'?new WankelVoice(profile,this.sr):null;
+    if(this.special){this.fuel=1;this.events=0;return;}
     this.slow=new Float64Array(profile.cylinders);this.fast=new Float64Array(profile.cylinders);this.pulseDecay=new Float64Array(profile.cylinders);
     this.flowNoise=new Float64Array(profile.cylinders);
     this.cylinderMixture=new Float64Array(profile.cylinders);
     this.afterDelay=new Float64Array(profile.cylinders);this.afterEnergy=new Float64Array(profile.cylinders);
     this.valveEnvelope=new Float64Array(profile.cylinders);this.valveDelay=new Float64Array(profile.cylinders);
-    this.starterClack=0;this.wasStarterEngaged=false;this.compressionEnv=0;this.compressionLow=0;this.pistonPhase=0;this.bankCharge=[0,0,0];this.valveRing1=0;this.valveRing2=0;this.gearNoise=0;this.shaftDrift=0;this.dischargeFlow=0;this.exhaustEnvelope=0;this.marineLow=[0,0];this.waterLow=0;this.hotKnock=0;
+    this.compressionLow=0;this.bankCharge=[0,0,0];this.valveRing1=0;this.valveRing2=0;this.gearNoise=0;this.shaftDrift=0;this.dischargeFlow=0;this.exhaustEnvelope=0;this.marineLow=[0,0];this.waterLow=0;this.hotKnock=0;
     this.intakeWave=profile.car?intakeWave(profile):null;
     this.chargePeak=0;this.lastPedal=0;this.liftWindow=0;this.pumping=0;
-    this.seatEnv=0;this.carDrift=0;this.heat=.25;
+    this.skirtMode=new PortMode(this.sr,clamp(470/Math.sqrt(profile.perCylinderL),160,1150),.0034);
+    this.motored=0;this.skirtHit=0;this.seatEnv=0;this.carDrift=0;this.heat=.25;
     this.burn=1;this.late=0;this.rich=0;
     if(profile.car){this.cut=false;this.fuel=1;}
     this.lastControlThrottle=0;this.releaseFuel=0;this.afterfireCount=0;
@@ -685,6 +1319,7 @@ export class EngineAcousticModel {
   }
   update(message){
     if(message.components?.id)this.configure(message.components);
+    if(this.special){this.target={...this.target,...message};return;}
     if(this.profile.aircraftSource&&this.profile.injection==='carb'&&Number.isFinite(message.throttle)){
       // Stored manifold fuel gives a brief over-rich exhaust on a sharp lift.
       // No random bangs at steady power, no imported recordings, no power boost.
@@ -692,11 +1327,21 @@ export class EngineAcousticModel {
       if(drop>.18&&this.rpm>this.profile.idle*1.4)this.releaseFuel=clamp(this.releaseFuel+drop,0,1);
       this.lastControlThrottle=clamp(message.throttle,0,1);
     }
-    const engaged=message.starterEngaged??((message.starter??0)>0);
-    if(engaged!==this.wasStarterEngaged&&message.starter!==undefined)this.starterClack=engaged?.18:.08;
-    this.wasStarterEngaged=engaged;
-    if(this.profile.plane&&message.rpm===0&&message.starter>0&&message.starterEngaged===false)this.rpm=0;
     this.target={...this.target,...message};
+    if(this.boat){
+      this.boat.update(this.target.marine);
+      if(this.target.firing===0){
+        this.lastPulseAmplitude=0;
+        if(this.target.rpm<40){this.rpm=this.target.rpm;this.shaftDrift=0;}
+      }
+    }
+    if(this.airStart){
+      if((message.rpm===0 || (message.aircraftState==='cranking' && message.rpm<40)) && message.firing===0){
+        this.rpm=message.rpm;this.shaftDrift=0;
+      }
+      this.airStart.update(this.target);
+      if(this.target.firing===0)this.lastPulseAmplitude=0;
+    }
     if(this.target.firing===0||(this.profile.rotary&&this.target.rotaryBlip)){
       // Ignition cut must also cancel queued afterfires. Valve/rotation/propeller
       // layers continue; releasing the cut restores combustion through blipGain.
@@ -707,6 +1352,7 @@ export class EngineAcousticModel {
   render(outputs){
     const [exhaust,intake,mechanical,right,propeller]=outputs,n=exhaust.length,p=this.profile,sr=this.sr,t=this.target;
     if(!t.active && this.active<1e-6){outputs.forEach(channel=>channel?.fill(0));return;}
+    if(this.special)return this.special.render(this,outputs);
     const smoothing=1-Math.exp(-1/(sr*.035)),fade=1-Math.exp(-1/(sr*.025)),transitionDecay=Math.exp(-1/(sr*.012));
     const speed=520; // assumed mean exhaust acoustic speed, m/s
     const cycle=this.cycle,gas=cycle?.exchange,voice=this.voicing;
@@ -834,9 +1480,12 @@ export class EngineAcousticModel {
       if(cycle)cycle.advance(this);
       if(gas)gas.advance(cycle,this);
       const eventRpm=Math.max(0,this.rpm+(gas?gas.rpmDelta:0)+this.rippleRpm+(cycle?cycle.rpmRipple-cycle.slope:0)+(p.aircraftSource?this.shaftDrift:this.carDrift));
-      const step=eventRpm/(p.twoStroke?60:120)*p.cylinders/sr;
+      const uneven=this.boat && t.marine ? this.boat.speedFactor*(1-clamp(this.rpm/p.redline,0,1)):0;
+      const ripple=uneven?uneven*(.057*Math.sin(2*Math.PI*this.boat.crankAngle)+.054*this.boat.flutter):0;
+      const step=eventRpm*(1+ripple)/(p.twoStroke?60:120)*p.cylinders/sr;
       if(p.car&&((this.phase<=seatPhase&&this.phase+step>seatPhase)||this.phase+step>1+seatPhase))this.seatEnv=1;
       if(cycle&&((this.phase<=inletSeat&&this.phase+step>inletSeat)||this.phase+step>1+inletSeat))cycle.intakeSeat=1;
+      this.skirtHit=0;
       this.phase+=step;
       for(let burst=0;burst<p.cylinders&&this.phase>=(p.eventGaps?.[this.slot]??1);burst++){
         this.phase-=p.eventGaps?.[this.slot]??1;const cylinder=this.slot;
@@ -894,8 +1543,11 @@ export class EngineAcousticModel {
         }
         const volume=clamp(Math.sqrt(p.perCylinderL/.55),.65,1.5)*clamp((p.compression/10)**.25,.85,1.18);
         const limiter=cycle&&typeof t.limiterActive==="boolean"?1:!p.plane&&!p.marine&&t.referenceSweep!==true&&this.rpm>=p.redline-50 && Math.floor(this.events/p.cylinders)%2===0?0:1;
+        // Direction reversal is locked to the crank, even during a missed burn.
+        const relative=clamp((this.rpm-p.idle)/Math.max(1,p.redline-p.idle),0,1);
+        this.skirtHit+=relative*relative*volume/Math.sqrt(p.cylinders);
         const firing=t.ignitionCut?0:clamp(t.firing??1,0,1);
-        const catches=firing===1?1:(this.noise()+1)/2<firing?(.6+.4*firing):0;
+        const catches=firing===1?1:this.airStart?this.airStart.catchStrength(firing):this.boat?this.boat.catchStrength(firing):(this.noise()+1)/2<firing?(.6+.4*firing):0;
         let amplitude=catches*(.20+this.load*.80)*this.fuel*variation*volume*limiter*this.blipGain;
         if(cycle){
           const energy=cycle.fire(cylinder,this,catches*(this.cut?0:this.fuel)*limiter,variation);
@@ -913,12 +1565,14 @@ export class EngineAcousticModel {
           }
           // A motored engine still moves air. This is a pumping pulse, with
           // no indicated work, injector event or ignition during a hard cut.
-          if(t.fuelCut===true)amplitude+=cycle.coast*(.16+.23*this.rpm/p.redline)*volume;
+          if(t.fuelCut===true)amplitude+=cycle.coast*(.21+.36*relative+(p.turbo?.22:0)*relative**2)*volume;
           if(t.ignitionCut)amplitude+=.14*volume;
         }
+        if(this.boat&&t.marine)amplitude*=1+uneven*(.28*this.boat.flutter+.10*this.boat.noise());
         this.lastPulseAmplitude=amplitude;
-        if(p.plane)this.compressionEnv+=1/Math.sqrt(p.cylinders);
+        if(this.airStart?.tail>0)this.airStart.compress(this.rpm,1-firing);
         if(p.marine){
+          this.boat.event(this.rpm,amplitude);
           if(p.wet||p.submerged){
             this.dischargeFlow=Math.min(1,this.dischargeFlow+amplitude*.3/Math.sqrt(p.cylinders));
           }
@@ -940,7 +1594,7 @@ export class EngineAcousticModel {
             this.afterEnergy[cylinder]=(.2+.4*this.releaseFuel)*volume*this.fuel;
           }
         }
-        if(!cycle||!this.cut)this.injectorEnv+=this.fuel;
+        if((!cycle||!this.cut)&&(!(p.plane||p.marine)||firing>0))this.injectorEnv+=this.fuel;
         this.slow[cylinder]+=amplitude;this.fast[cylinder]+=amplitude;
         this.slot=(this.slot+1)%p.cylinders;this.events++;
       }
@@ -1197,34 +1851,34 @@ export class EngineAcousticModel {
         this.valveRing2=this.valveRing1;this.valveRing1=ring;
         // Mechanical pumping continues through lift-off without firing.
         this.compressionLow+=(this.pumping-this.compressionLow)*bodyLp;
-        const coast=(this.pumping-this.compressionLow)*(.014+.09*(1-this.fuel));
+        const coast=(this.pumping-this.compressionLow)*(.014+.16*(1-this.fuel));
+        // Retain the 85 Hz bleed in the automotive pumping filter.
+        this.compressionLow+=(0-this.compressionLow)*(1-Math.exp(-2*Math.PI*85/sr));
         mechanicalDetail=coast+(.009*impact+.028*ring)*(p.valvetrain==='ohv'?1.35:1)*(.5+p.texture);
       }
       if(cycle)mechanicalDetail+=cycle.mechanical(this,air);
       if(gas)mechanicalDetail+=gas.mechanical(this,air);
+      const skirt=this.skirtMode.tick(this.skirtHit);
+      const closed=clamp(1-4*(t.throttle??1),0,1)*clamp((this.rpm-p.idle-200)/800,0,1);
+      this.motored+=(Math.max(1-this.fuel,closed)-this.motored)*smoothing;
+      mechanicalDetail+=skirt*.138*this.motored;
       const rotating=clamp(this.rpm/120,0,1);
-      // Compression strokes and gear teeth follow rotation even without ignition.
-      this.pistonPhase=(this.pistonPhase+this.rpm/60/sr)%1;
-      this.compressionEnv*=Math.exp(-1/(sr*.018));
-      const coldRotation=p.plane?1-clamp(t.firing??1,0,1):0;
-      this.compressionLow+=(this.compressionEnv-this.compressionLow)*(1-Math.exp(-2*Math.PI*85/sr));
-      const compression=(this.compressionEnv-this.compressionLow)*.45+this.compressionEnv*air*.025;
-      const tooth=Math.sin(this.drivePhase*2*Math.PI)*(.3+.7*Math.sin(this.pistonPhase*2*Math.PI)**2);
-      // Keep shaft-driven compression and clutch contact without a tonal bed.
-      this.starterClack*=Math.exp(-1/(sr*.009));
-      const clutch=p.plane?this.starterClack*air*.12:0;
-      const starter=p.plane?(compression*coldRotation+tooth*(t.starter??0)*.018)*rotating+clutch:0;
-      mechanical[i]=((valveNoise+injectorTick+drive+mechanicalDetail)*rotating+starter)*this.active;
+      mechanical[i]=(valveNoise+injectorTick+drive+mechanicalDetail)*rotating*this.active;
       if(p.marine){
+        const boat=this.boat;
+        boat.sample(t,this.rpm,clamp(t.marine?.load??0,0,1.5));
         // Port-controlled two-strokes have no poppet-valve or cam-drive layer.
         this.hotKnock*=Math.exp(-1/(sr*.009));
-        mechanical[i]=(p.twoStroke?air*this.hotKnock*.035+this.mechLow*.004:mechanical[i])*(1-p.enclosure*.78)*this.active;
-        intake[i]*=1-p.enclosure*.65;
+        const machinery=p.twoStroke?(boat.brush*this.hotKnock*.06+this.mechLow*.004+skirt*.138*this.motored)*rotating*this.active:mechanical[i];
+        mechanical[i]=(machinery+boat.block*this.active)*(1-p.enclosure*.78);
+        intake[i]=(intake[i]*rotating+boat.inlet*this.active)*(1-p.enclosure*.65);
+        exhaust[i]+=boat.pressure*this.active;
+        if(right)right[i]+=boat.pressure*this.active;
         this.dischargeFlow*=flowDecay;
         this.exhaustEnvelope+=(this.dischargeFlow-this.exhaustEnvelope)*flowAttack;
         this.waterLow+=(air-this.waterLow)*waterCut;
         // One quiet wash for the outlet. Submersion softens it further.
-        const wash=(p.wet||p.submerged)?this.waterLow*this.exhaustEnvelope*(p.submerged?.008:.014)*this.active:0;
+        const wash=(boat.splash*(p.submerged?1:.68)+this.waterLow*this.exhaustEnvelope*(p.submerged?.004:.006))*this.active;
         const absorption=(p.wet?.68:1)*(p.submerged?.45:1);
         this.marineLow[0]+=(exhaust[i]-this.marineLow[0])*exhaustCut;
         exhaust[i]=this.marineLow[0]*absorption+wash;
@@ -1249,6 +1903,15 @@ export class EngineAcousticModel {
         const washLevel=(washRpm/p.redline)**2*Math.min(loading,.575);
         const bladeLevel=fraction*fraction*loading;
         propSound=(blade*(bigProp?.035:.055)*bladeLevel+wash*this.propNoiseLow*(.025+.13*clamp((tipMach-.6)/.4,0,1))*washLevel)*p.propLevel*this.active;
+      }
+      if(this.airStart?.tail>0){
+        const a=this.airStart;
+        a.sample(t,this.rpm);
+        mechanical[i]+=a.block*this.active;
+        intake[i]+=a.inlet*this.active;
+        exhaust[i]+=a.puff*this.active;
+        if(right)right[i]+=a.puff*this.active;
+        if(p.propeller)propSound+=a.wash*(.20+.56*(.5+.5*Math.cos(2*Math.PI*this.propPhase))**3)*p.propLevel*this.active;
       }
       this.transitionP*=transitionDecay;
       // With the older four-channel API the intake transition already contains

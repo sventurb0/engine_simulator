@@ -1,5 +1,13 @@
+import { silencers } from './carExhaust';
 import type { SimConfig } from '../EngineSimulatorV2';
-import { engineLayouts } from './engineAudioPrimitives';
+import {rotary,rotorLayout,injectorCount} from './wankel';
+import { engineLayouts, cylinderOrder } from './engineAudioPrimitives';
+
+function exhaustDescription(config: SimConfig) {
+  const {count, litres} = silencers(config);
+  const chambers = count ? `${count} × ${litres} L per outlet` : 'open pipe';
+  return `${config.exhaustType} · ${chambers}`;
+}
 
 export const TAU = Math.PI * 2;
 export type PartId =
@@ -30,28 +38,6 @@ export type Cylinder = {
   shoeRadius: number;
 };
 export type AssemblyPlan = ReturnType<typeof planAssembly>;
-// Indices follow axial stations first, then banks, from the nose.
-// A boxer pair reaches TDC together on opposite throws. The V10 uses
-// representative even firing on five 72° shared pins. V6 and V4 require
-// split pins here. No OEM bank-angle or journal table is stored.
-const orders: Record<string, number[]> = {
-  single: [0],
-  i2: [0, 1],
-  i3: [0, 2, 1],
-  i4: [0, 2, 3, 1],
-  i5: [0, 1, 3, 4, 2],
-  i6: [0, 4, 2, 5, 1, 3],
-  flat2: [0, 1],
-  flat4: [0, 2, 1, 3],
-  flat6: [0, 3, 4, 1, 2, 5],
-  v4: [0, 2, 1, 3],
-  v6: [0, 3, 4, 1, 2, 5],
-  v8: [0, 7, 3, 2, 5, 4, 6, 1],
-  v10: [0, 1, 4, 5, 8, 9, 2, 3, 6, 7],
-  v12: [0, 3, 2, 5, 4, 11, 10, 9, 8, 7, 6, 1],
-  w12: [0, 5, 4, 3, 11, 10, 9, 8, 7, 6, 2, 1],
-};
-
 // Le Rhône 9C/9J (and Ur.II) slippers run in three tracks around a common
 // crankpin. Clerget and Gnome installations use pinned links instead.
 // https://enginehistory.org/Piston/NMUSAF_PistonEngineTour.pdf#page=13
@@ -75,6 +61,33 @@ function radialOrder(count: number, rows: number) {
 // Firing-sound overrides deliberately do not change physical crank geometry.
 export function planAssembly(config: SimConfig) {
   const layout = config.engineLayout;
+  const spec=rotary(config);
+  if(spec){
+    const {pitch,rear,ports,mid}=rotorLayout(config);
+    const count=spec.rotors;
+    const parts:{id:PartId;label:string;detail:string}[]=[
+      {id:'block',label:'Housings & sump',detail:count+' × '+spec.cc+' cc · rotor housings and side plates'},
+      {id:'crank',label:'Eccentric shaft',detail:'Offset journals and flywheel · three turns per rotor revolution'},
+      {id:'pistons',label:'Rotors & seals',detail:'Three faces per rotor · one expansion per shaft revolution per rotor'},
+      {id:'covers',label:'Front cover & drive',detail:'Accessory belt, pulleys, alternator and pump'},
+      {id:'intake',label:'Intake',detail:config.intakeType+' · '+config.runnerLength+' runners'},
+      {id:'fuel',label:'Fuel system',detail:config.injectionType==='carb'?'Carburettor':injectorCount(config)+' injectors · '+config.injectionType},
+      {id:'head',label:'Ignition',detail:'Spark plugs, leads and coils'},
+      {id:'headers',label:'Headers',detail:config.headerType+' · '+count+' exhaust ports'},
+    ];
+    if(config.induction!=='na'){
+      parts.push({id:'induction',label:config.induction==='turbo'?'Turbochargers':'Supercharger',detail:config.induction==='turbo'?(config.turboCount??1)+' × '+config.turboFamily+' · '+config.turboArchitecture:config.blowerType});
+      if(config.intercoolerType!=='none')parts.push({id:'intercooler',label:'Intercooler',detail:config.intercoolerType.replace(/_/g,' ')});
+    }
+    parts.push({id:'exhaust',label:'Exhaust',detail:exhaustDescription(config)});
+    // Successive faces ignite 360 shaft degrees apart. Each station
+    // follows the marked face through its complete 1080° cycle.
+    const cylinders:Cylinder[]=ports.map((z,index)=>({index,bank:0,row:index,angle:0,z:mid-z,
+      firing:1.5*TAU-index*TAU/count,throwPhase:index*TAU/count,master:false,rodLength:0,knuckleAngle:0,shoeRadius:0}));
+    return {layout,count,radial:false,rows:1,rotating:false,flat:false,bankCount:1,bankOffset:0,barrelBase:0,
+      knuckleRadius:0,shoeRadii:[] as number[],perBank:count,bore:1,radius:.145,rod:0,pistonHeight:0,deck:1.4,
+      pitch,length:-rear,cycle:3*TAU,cylinders,parts};
+  }
   const count = engineLayouts[layout].cylinders;
   const radial = layout.startsWith('radial') || layout === 'rotary9';
   const rows = layout === 'radial14' || layout === 'radial18' ? 2 : 1;
@@ -111,9 +124,7 @@ export function planAssembly(config: SimConfig) {
   // 14/18-cylinder radials and skipping one barrel on single-row four strokes.
   const order = radial
     ? radialOrder(count, rows)
-    : layout === 'v8' && config.v8Crank === 'flatplane'
-      ? [0, 3, 4, 7, 6, 5, 2, 1]
-      : orders[layout];
+    : cylinderOrder(layout,config.v8Crank==='flatplane');
   const cylinders: Cylinder[] = Array.from({ length: count }, (_, index) => {
     const bank = radial ? index : index % bankCount;
     const row = Math.floor(index / (radial ? rowSize : bankCount));
@@ -203,8 +214,8 @@ export function planAssembly(config: SimConfig) {
     },
     {
       id: 'fuel',
-      label: config.marineCombustion === 'hot_bulb' ? 'Fuel system' : 'Fuel & ignition',
-      detail: rotating
+      label: config.dieselId?'Diesel injection':config.marineCombustion === 'hot_bulb' ? 'Fuel system' : 'Fuel & ignition',
+      detail: config.dieselId? count+' injectors · '+({rail:'Common rail',unit:'Unit injectors',indirect:'Indirect injection',mechanical:'Mechanical pump'})[config.dieselInjection??'unit']:rotating
         ? config.valvesPerCylinder === 1
           ? 'Fixed fuel/air feed through hollow shaft'
           : 'Fixed carburettor and hollow shaft'
@@ -238,7 +249,7 @@ export function planAssembly(config: SimConfig) {
       detail:
         config.applicationType === 'boat'
           ? `${config.marineExhaust ?? 'wet'} marine exhaust`
-          : `${config.exhaustType} · ${config.silencerCount ?? 0} silencer(s)`,
+          : exhaustDescription(config),
     });
   return {
     layout,

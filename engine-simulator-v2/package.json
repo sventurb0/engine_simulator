@@ -9,6 +9,8 @@
     "build:standalone": "npm run build && node scripts/standalone.mjs",
     "preview": "vite preview",
     "test:library": "node scripts/check-library.mjs",
+    "test:rotary": "node scripts/check-rotary.mjs",
+    "test:diesel": "node scripts/check-diesel.mjs",
     "test:physics": "node scripts/check-physics.mjs",
     "test:calibration": "node scripts/check-calibration.mjs",
     "fit:calibration": "node scripts/fit-calibrations.mjs",

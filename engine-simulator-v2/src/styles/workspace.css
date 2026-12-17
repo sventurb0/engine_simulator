@@ -153,9 +153,9 @@
 @media (max-width:1199px){
  .lab {--nav:68px}
  .bench {grid-template-columns:1fr}
- .lab:not(.inspecting):not(.driving) .model-dock {display:none}
+ .lab:not(.tuning):not(.inspecting):not(.driving) .model-dock {display:none}
  .lab .drawer {position:fixed;inset:0 0 0 auto;width:min(460px,100%);height:100dvh;z-index:40;border-radius:0;box-shadow:0 0 0 100vmax #010915a8}
- .lab.with-panel {height:100dvh;overflow:hidden}
+ .lab.with-panel:not(.tuning) {height:100dvh;overflow:hidden}
  .lab.driving:not(.inspecting) .model-dock {height:auto;grid-row:1}
  .lab.driving:not(.inspecting) .model-dock :is(.model-title,.engine-workspace) {display:none}
  .lab.driving .drive-controls {max-height:none;display:grid;grid-template-columns:1fr 1fr}
@@ -287,3 +287,138 @@
  .lab .ew-main .ew-ci-order {gap:6px}
  .lab .ew-main .ew-ci {padding:8px 10px}
 }
+
+/* Drive instruments */
+.cockpit {padding:clamp(15px,1.7vw,30px);background:var(--surface);border-radius:12px;height:max(640px,var(--height));overflow:auto;scrollbar-width:thin}
+.dial-row {display:grid;grid-template-columns:1fr minmax(88px,18%) 1fr;align-items:center;justify-items:center;background:radial-gradient(ellipse at 52% 98%,#18334a,transparent 68%);border-radius:10px}
+.dial-row svg {width:100%;max-height:clamp(210px,32vh,340px);font-family:Arial,sans-serif}
+.gear-window {text-align:center;display:flex;flex-direction:column;align-items:center;gap:5px;color:var(--muted)}
+.gear-window small {font-weight:bold;letter-spacing:2px}
+.gear-window strong {font-size:clamp(58px,5.5vw,100px);line-height:1.1;color:var(--accent)}
+.gear-window b {color:white;font-size:20px}
+.shifter {display:grid;grid-template-columns:1.4fr repeat(7,1fr);gap:7px;margin:16px 0}
+.shifter button,.pedals button,.quickpick button,.quickpick select,.lesson button,.rotor-list button,.back-drive {padding:9px;border-radius:6px;background:var(--control);color:#ebf7ff;font-weight:600;min-height:40px}
+.shifter button {font-size:18px}
+.shifter button:first-child {font-size:14px}
+.lab :is(.shifter,.pedals,.lesson,.quickpick) button:hover:enabled {background:#27516a}
+.lab :is(.shifter,.lesson) button[aria-pressed=true],.lab .pedals>button:active {background:var(--accent);color:#072530}
+.pedals {display:grid;grid-template-columns:1fr minmax(150px,25%);gap:9px 22px;margin-top:12px}
+.pedals label {display:grid;grid-template-columns:66px 1fr 48px;align-items:center;gap:10px;font-size:15px}
+.pedals label b {text-align:right}
+.pedals input {width:100%;cursor:pointer;height:36px}
+.pedals input[disabled] {opacity:.4}
+.pedals label:nth-of-type(2) input {accent-color:#ffac69}
+.pedals>button {touch-action:none;user-select:none;color:var(--accent)}
+.paddles {display:grid;grid-template-columns:1fr 1fr;gap:5px}
+.key-hint {display:block;color:var(--muted);margin:12px 0}
+.drive-numbers {border-block:1px solid var(--line);padding:13px 0;display:flex;gap:12px;justify-content:space-between;flex-wrap:wrap;color:var(--muted)}
+.drive-numbers b {color:#f4faff;margin-left:4px}
+.drive-numbers button,.rotor-info a,.specs a {color:var(--accent)}
+.lab .cockpit .drive-controls {max-height:none;overflow:visible;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;padding:14px 0 0;gap:12px}
+.cockpit .fold {flex:auto;min-width:160px}
+.cockpit .fold[open] {flex-basis:100%;order:5}
+.cockpit .fold summary {font-size:13px}
+.cockpit .drive-controls label {gap:8px}
+.lab .back-drive {margin-top:12px;align-self:start;color:var(--accent)}
+/* Tune keeps the model and plot mounted while changing hardware. */
+.lab.tuning .bench {grid-template-columns:minmax(0,1.45fr) minmax(460px,1fr);grid-template-rows:max(360px,calc(var(--height)*.55)) max(260px,calc(var(--height)*.45 - var(--gutter)))}
+.lab.tuning .readout {grid-area:1/1;height:100%;padding:0 18px;overflow:hidden}
+.lab.tuning .model-dock {display:flex;grid-area:2/1;height:100%;border-radius:10px}
+.lab.tuning .drawer {grid-area:1/2/3/3;height:100%;position:static;box-shadow:none;border-radius:10px;width:100%;z-index:auto}
+.tuning .numbers {padding:9px 0}
+.tuning .stat strong {font-size:24px;margin:1px 0}
+.tuning .stat small,.tuning .stat span {font-size:11px}
+.tuning .plot-tools {min-height:40px;margin:0;flex:none;height:40px}
+.tuning .plot {min-height:100px}
+.tuning .cursor-bar {min-height:36px;padding:5px 0;font-size:13px}
+.tuning .evidence,.tuning .axis-caption,.tuning .model-title h2 {display:none}
+.tuning .plot svg {height:100%}
+.tuning .plot {padding-bottom:0}
+.lab.tuning .model-title {position:absolute;z-index:2;right:8px;top:6px;padding:0;border:none}
+.lab.tuning .model-title button {min-height:36px;height:36px}
+.tuning .model-dock {position:relative}
+.quickpick {display:flex;gap:6px;padding:8px 145px 8px 10px}
+.quickpick select {flex:1;min-width:0}
+.quickpick select,.quickpick button {min-height:34px;padding:5px 10px}
+.tuning .drawer .modes {gap:6px;justify-content:space-between;padding:0 14px}
+.tuning .drawer .modes button {font-size:13px}
+.tuning .settings {padding:18px 22px}
+.rotor-info,.rotor-list {display:grid;gap:8px}
+.rotor-list button {display:flex;justify-content:space-between;align-items:center;padding:10px 12px;text-align:left}
+.rotor-list small,.helper,.rotor-info p {color:var(--muted);font-size:13px}
+.rotor-list h3 {color:var(--accent);font-weight:600}
+@media(max-width:1199px){
+ .lab.tuning .bench {grid-template-columns:minmax(0,1.4fr) minmax(380px,1fr)}
+ .tuning .stat strong {font-size:19px}
+ .tuning .pull-status small {display:none}
+ .lab.tuning .drawer .modes button {font-size:12px}
+ .lab.driving:not(.inspecting) .bench {grid-template-columns:1fr}
+ .lab.driving:not(.inspecting) .model-dock {display:none}
+ .lab .cockpit {height:auto}
+ .lab.tuning .numbers {flex-wrap:wrap}
+ .lab.tuning .cursor-bar {flex-wrap:wrap}
+ .lab .cockpit .drive-controls {flex-direction:row}
+}
+@media(max-width:930px){
+ .lab.tuning .bench {grid-template-columns:1fr 1fr;grid-template-rows:315px auto}
+ .lab.tuning .readout {grid-area:1/1}
+ .lab.tuning .model-dock {grid-area:1/2}
+ .lab.tuning .drawer {grid-area:2/1/3/3;height:auto}
+ .lab.tuning .settings {overflow:visible}
+ .tuning .pull-status {display:none}
+ .tuning .plot-tools .legend span,.tuning .cursor-bar {display:none}
+ .lab.tuning .readout {padding:0 10px}
+ .lab.tuning .model-title {top:auto;bottom:6px}
+ .quickpick {padding:8px}
+ .tuning .stat small {display:none}
+ .tuning .numbers {gap:4px}
+ .lab.tuning .drawer-title {min-height:52px}
+ .lab.tuning .drawer .modes {min-height:43px;overflow:auto}
+}
+@media(max-width:670px){
+ .lab.tuning .bench {display:flex;flex-direction:column}
+ .lab.tuning .model-dock {height:190px;order:1}
+ .lab.tuning .readout {height:254px;order:2}
+ .lab.tuning .drawer {order:3}
+ .lab.tuning .plot-tools .modes {width:auto}
+ .lab.tuning .plot-tools .legend {width:auto}
+ .lab.tuning .plot-tools {flex-wrap:nowrap}
+ .lab.tuning .legend button {min-height:34px}
+ .lab.tuning .drawer .modes {gap:8px;padding:0 8px}
+ .lab.tuning .drawer .modes button {padding:0 2px}
+ .lab.tuning .settings {padding:14px}
+ .lab.tuning .drawer-title {position:sticky;top:0;background:var(--surface);z-index:2}
+ .lab-header nav button {padding:0 5px}
+ .lab .cockpit {padding:10px}
+ .dial-row {grid-template-columns:1fr 60px 1fr}
+ .dial-row svg text {font-size:15px}
+ .dial-row svg text[font-size="28"] {font-size:30px}
+ .gear-window strong {font-size:40px}
+ .gear-window span,.gear-window b {font-size:12px}
+ .shifter {gap:4px;margin:12px 0}
+ .shifter button {font-size:15px;padding:5px 1px;min-height:42px}
+ .shifter button:first-child {font-size:11px}
+ .pedals {grid-template-columns:1fr 1fr;gap:7px}
+ .pedals label {grid-column:1/-1}
+ .pedals label:nth-of-type(2) {grid-row:2}
+ .pedals button {font-size:13px}
+ .drive-numbers {font-size:12px;margin-top:10px}
+ .key-hint {display:none}
+ .lab .cockpit .drive-controls {padding:10px 0}
+}
+.lesson p {font-size:14px;color:#bfd0df;line-height:1.6}
+.lesson-actions {display:grid;gap:7px;grid-template-columns:repeat(2,1fr);font-size:13px}
+.lab .ew-side .modes {margin:0 9px;font-size:12px}
+.lab .ew-side .modes button {padding:0 2px}
+.lesson {display:grid;gap:12px}
+.lab .ew-toolbody .lesson h3 {font-size:17px;margin:0}
+.lab .ew-toolbody .lesson p {padding:0;font-size:14px}
+.lesson .start-lesson {color:#082222;background:var(--accent)}
+.lesson .quiz {text-align:left;color:#ffca86;font-size:14px}
+.motion {display:flex;gap:8px;align-items:center;margin:8px 0 18px}
+
+.diesel-list button {gap:10px}
+.diesel-list small {text-align:right}
+.diesel-list button[aria-pressed=true] {box-shadow:inset 3px 0 var(--accent);background:#224256}
+.diesel-list button:hover {background:#27516a}
+@media(max-width:560px){.diesel-list button{align-items:start;flex-direction:column;gap:4px}}

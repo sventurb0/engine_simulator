@@ -76,13 +76,18 @@ function makeContext(){
 globalThis.window={AudioContext:makeContext,setInterval(fn){const id=++intervalId;intervals.set(id,fn);return id;},clearInterval(id){intervals.delete(id);},setTimeout(fn,ms){timers.push({at:clock+ms/1000,fn});}};
 async function renderHook(config,point,throttle,enabled=true){cursor=0;const result=m.useEngineAudio(config,point,enabled,throttle);pending.splice(0).forEach(f=>f());await Promise.resolve();await Promise.resolve();return result;}
 const base={audioModel:'legacy',engineLayout:'i4',induction:'turbo',gameMeta:{name:'B234R'},bore:90,stroke:90,redline:6200,v8Crank:'crossplane',valvetrainLayout:'dohc',valvesPerCylinder:4,vvtMode:'none',liftSystem:'none',liftSwitchRpm:6000,exhaustType:'street',headerType:'cast',soundTexture:.62,micPosition:'dyno_room',roomSize:.55,cinemaMode:true,engineLoudness:1,turboLoudness:.7,superchargerLoudness:.88,turboArchitecture:'single',wastegateBasePsi:11,boostControl:.28,chargeReleaseMode:'recirc',antiSurge:.15,blowerType:'roots',superchargerDriveRatio:1.6,scBoostCap:8};
-for(const [name,changes] of [['Saab turbo',{}],['Turbo intake maximum',{turboLoudness:1.8,micPosition:'intake_side',engineLoudness:.5}],['LS3 V8',{engineLayout:'v8',induction:'na',valvetrainLayout:'ohv'}],['V12',{engineLayout:'v12',induction:'na'}],['Roots blower',{...sc}],['Twin screw',{...sc,blowerType:'twinscrew'}],['Centrifugal',{...sc,blowerType:'centrifugal'}],['Maximum mix',{...sc,engineLayout:'v8',v8Crank:'crossplane',valvetrainLayout:'ohv',engineLoudness:2,superchargerLoudness:1.8,micPosition:'rear_exhaust',roomSize:1}]]){
+const rotaryCases=[
+ ['NSU Spider',{engineLayout:'rotary2',rotaryId:'spider',induction:'na',rotors:1,cc:497.5}],
+ ['RX-7',{engineLayout:'rotary2',rotaryId:'fd',induction:'turbo',rotors:2,cc:654}],
+ ['787B',{engineLayout:'rotary2',rotaryId:'race',induction:'na',rotors:4,cc:654,exhaustType:'race'}],
+];
+for(const [name,changes] of [...rotaryCases,['Saab turbo',{}],['Turbo intake maximum',{turboLoudness:1.8,micPosition:'intake_side',engineLoudness:.5}],['LS3 V8',{engineLayout:'v8',induction:'na',valvetrainLayout:'ohv'}],['V12',{engineLayout:'v12',induction:'na'}],['Roots blower',{...sc}],['Twin screw',{...sc,blowerType:'twinscrew'}],['Centrifugal',{...sc,blowerType:'centrifugal'}],['Maximum mix',{...sc,engineLayout:'v8',v8Crank:'crossplane',valvetrainLayout:'ohv',engineLoudness:2,superchargerLoudness:1.8,micPosition:'rear_exhaust',roomSize:1}]]){
  reset();let seed=42;const random=Math.random;Math.random=()=>{seed=(1664525*seed+1013904223)>>>0;return seed/4294967296;};
  const config={...base,...changes};
  for(let step=0;step<240;step++){
   clock=step*.02;const throttle=clock<.8?.04:clock<3.5?.9:.05;
   const rpm=clock<.8?950:clock<3.5?1200+(clock-.8)*1700:5500-(clock-3.5)*2500;
-  await renderHook(config,{rpm,dispL:config.engineLayout==='v8'?6.2:2.3,boostPsi:config.induction==='na'?0:throttle*8,mapKpa:throttle>.2?150:35,chargeTempC:30},throttle);
+  await renderHook(config,{rpm,eventHz:rpm/60*(config.rotors??2),dispL:config.rotors?config.rotors*config.cc/1000:config.engineLayout==='v8'?6.2:2.3,boostPsi:config.induction==='na'?0:throttle*8,mapKpa:throttle>.2?150:35,chargeTempC:30},throttle);
   for(const fn of intervals.values())fn();
  }
  const buffer=await native.startRendering();let peak=0,energy=0;const data=buffer.getChannelData(0);for(const sample of data){assert.ok(Number.isFinite(sample));peak=Math.max(peak,Math.abs(sample));energy+=sample*sample;}
@@ -113,7 +118,7 @@ acoustic.acousticNode.port.close();console.log(layout+' production aircraft work
 }
 delete window.AudioWorkletNode;
 console.log('PASS: eight aircraft and four marine production hooks, native worklets and four output buses.');
-console.log('PASS: throttle blends, blower controls, valve choices, stall recovery, restart race and eight actual offline renders. This does not assess subjective sound quality.');fs.unlinkSync(out);
+console.log('PASS: throttle blends, blower controls, valve choices, stall recovery, restart race and eleven offline renders including one, two and four rotors. This does not assess subjective sound quality.');fs.unlinkSync(out);
 
 
 

@@ -24,7 +24,7 @@ export function chargeCycle(config: SimConfig, plan: AssemblyPlan) {
     const advance = hotBulb ? 0 : state.ignitionDeg;
     const elapsed = ((phase + plan.cycle + advance * radians + 1e-10) % plan.cycle) / radians;
     const lit = state.firing && state.rpm > 0;
-    result.flash = lit && !hotBulb ? 1 - smooth(elapsed, 1, 13) : 0;
+    result.flash = lit && !config.dieselId && !hotBulb ? 1 - smooth(elapsed, 1, 13) : 0;
     result.front = lit ? 0.025 + 1.65 * smooth(elapsed, 0, 73) : 0;
     result.heat = lit ? 1 - smooth(elapsed, 29, 123 + advance) : 0;
     result.spent = lit ? smooth(elapsed, 24, 85) * (1 - smooth(elapsed, (two ? 135 : 303) + advance, (two ? 224 : 400) + advance)) : 0;
@@ -162,7 +162,7 @@ export function buildCombustion(config: SimConfig, plan: AssemblyPlan, root: THR
   const source = new THREE.InstancedBufferAttribute(new Float32Array(4 * count), 4).setUsage(THREE.DynamicDrawUsage);
   box.setAttribute('charge', charge);
   box.setAttribute('source', source);
-  const volume = new THREE.InstancedMesh(box, gasMaterial(!hotBulb), count);
+  const volume = new THREE.InstancedMesh(box, gasMaterial(!hotBulb && !config.dieselId), count);
   volume.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   volume.name = 'Cylinder charge and flame front';
   volume.renderOrder = 5;

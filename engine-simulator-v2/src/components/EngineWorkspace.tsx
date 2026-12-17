@@ -1,3 +1,6 @@
+import {rotary} from '../lib/wankel';
+import {Learn} from './Learn';
+import {engineAngleFor} from '../lib/cylinderInspection';
 import { engineLabels } from '../lib/engineLabels';
 import CylinderInspector, { type CylinderInspectorHandle } from './CylinderInspector';
 import type { VisualState, FinishMode } from '../lib/enginePresentation';
@@ -8,7 +11,6 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import type { SimConfig } from '../EngineSimulatorV2';
-import { EngineStartCycle } from '../lib/engineStartCycle.js';
 import { planAssembly, TAU, valveLayout, type PartId } from '../lib/engineAssembly';
 import { createEngineAssembly, type AssemblyView, type AssemblyAppearance } from '../lib/engineAssemblyScene';
 import './engine-workspace.css';
@@ -17,11 +19,11 @@ type Props = {
   config: SimConfig;
   rpm: number;
   shaftSignal: number;
-  point?: Pick<VisualState, 'boostPsi' | 'pr' | 'chargeTempC' | 'compressorEff' | 'ignitionDeg' | 'rotor' | 'fuelCut' | 'ignitionCut'>;
+  point?: Pick<VisualState, 'boostPsi' | 'pr' | 'chargeTempC' | 'compressorEff' | 'ignitionDeg' | 'rotor' | 'fuelCut' | 'ignitionCut'> & {diesel?:{advance:number;delayDeg:number}};
   throttle?: number;
   running: boolean;
-  startCommand?: { action: string; serial: number };
   sweeping: boolean;
+  inspecting?: boolean;
 };
 type StoredAppearance = Record<string, AssemblyAppearance>;
 const finishKey = 'apex-engine-finishes-v1';
@@ -42,6 +44,11 @@ const hardwareKeys: (keyof SimConfig)[] = [
   'blowerType',
   'bore',
   'camDrive',
+  'blockMaterial',
+  'dieselId',
+  'dieselInjection',
+  'dieselNozzle',
+  'dieselPump',
   'calibrationId',
   'chargeReleaseMode',
   'camOverlapDeg',
@@ -67,6 +74,11 @@ const hardwareKeys: (keyof SimConfig)[] = [
   'propellerEnabled',
   'propellerRatio',
   'runnerLength',
+  'rotaryId',
+  'rotorCount',
+  'rotorCc',
+  'rotaryInjectorCc',
+  'rotarySecondary',
   'silencerCount',
   'silencerVolumeL',
   'sleeveValves',
@@ -113,11 +125,13 @@ export default function EngineWorkspace({
   point,
   throttle = 0.25,
   running,
-  startCommand,
   sweeping,
+  inspecting=true,
 }: Props) {
-  const [tool,setTool]=useState<'Parts'|'Finish'|'Overlays'|'Camera'>('Parts');
+  const [tool,setTool]=useState<'Parts'|'Learn'|'Finish'|'Overlays'|'Camera'>('Parts');
 
+  const [motion,setMotion]=useState(()=>!window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  const allowMotion=useRef(false);
   const [detailHost, setDetailHost] = useState<HTMLDivElement | null>(null);
   const inspector = useRef<CylinderInspectorHandle>(null);
   const [cylinder, setCylinder] = useState<number | null>(null);
@@ -142,6 +156,7 @@ export default function EngineWorkspace({
   const [explode, setExplode] = useState(0.7);
   const [speed, setSpeed] = useState(0.02);
   const [paused, setPaused] = useState(() => window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  allowMotion.current=motion&&!internals&&!valveView&&mode==='assembled'&&tool!=='Learn';
   const [hidden, setHidden] = useState<Set<PartId>>(() => new Set());
   const [selected, setSelected] = useState<PartId | null>(null);
   const [error, setError] = useState('');
@@ -181,16 +196,17 @@ export default function EngineWorkspace({
       if (container && document.fullscreenElement === container) void document.exitFullscreen().catch(() => {});
     };
   }, [present]);
+  const spec=rotary(config);
   const savedFinish = finishes?.[identity];
   const baseAppearance = profileFinish(config) ?? (config.visualModel?.style === 'period' ? periodAppearance : defaultAppearance);
   const appearance: AssemblyAppearance = {
     colour: savedFinish && /^#[0-9a-f]{6}$/i.test(savedFinish.colour) ? savedFinish.colour : baseAppearance.colour,
     cover: savedFinish && ['ribbed', 'smooth', 'classic'].includes(savedFinish.cover) ? savedFinish.cover : baseAppearance.cover,
   };
-  const key = useMemo(() => JSON.stringify(hardwareKeys.map((k) => config[k])), [config]);
+  const key = useMemo(() => JSON.stringify([spec?config.porting:undefined,...hardwareKeys.map((k) => config[k])]), [config]);
   // Runtime changes update a ref; only hardware/finish changes rebuild geometry.
   const plan = useMemo(() => planAssembly(config), [key, identity]);
-  const seats = useMemo(() => valveLayout(config), [key]);
+  const seats = useMemo(() => spec ? [] : valveLayout(config), [key]);
   const intakeValves = useMemo(() => seats.filter((s) => s.inlet).length, [seats]);
   const live = useRef({
     rpm,
@@ -198,7 +214,6 @@ export default function EngineWorkspace({
     running,
     paused,
     speed,
-    startCommand,
     config,
     throttle,
     point,
@@ -207,7 +222,17 @@ export default function EngineWorkspace({
     labels,
     orbit,
   });
-  live.current = { rpm, shaftSignal, running, paused, speed, startCommand, config, throttle, point, combustion, flow, labels, orbit };
+  live.current = { rpm, shaftSignal, running, paused, speed, config, throttle, point, combustion, flow, labels, orbit };
+  // Reset incompatible part selections when moving between a rotor
+  // stack and a reciprocating assembly. Hardware changes keep the view.
+  const isRotary=!!spec;
+  const wasRotary=useRef(isRotary);
+  useEffect(()=>{
+    if(wasRotary.current===isRotary)return;
+    wasRotary.current=isRotary;
+    setCylinder(null);setSelected(null);setHidden(new Set());setInternals(false);
+    setMode('assembled');setTool('Parts');
+  },[isRotary]);
   const hiddenParts = useMemo(
     () =>
       valveView
@@ -265,7 +290,7 @@ export default function EngineWorkspace({
     // Keep inspection choices across hardware swaps, unless the selected part no longer exists.
     if (cylinder != null && cylinder >= plan.count) setCylinder(null);
     if (selected && !plan.parts.some((p) => p.id === selected)) setSelected(null);
-    if (valveView && (config.engineCycle === 'two' || config.sleeveValves)) leaveValves();
+    if (valveView && (spec || config.engineCycle === 'two' || config.sleeveValves)) leaveValves();
     if (!internals && plan.parts.every((p) => hidden.has(p.id))) setHidden(new Set());
   }, [plan]);
   useEffect(() => {
@@ -458,6 +483,10 @@ export default function EngineWorkspace({
     const resize = new ResizeObserver(sizeRenderer);
     resize.observe(container);
     sizeRenderer();
+    // Move only the assembly. The camera, grid and ground stay fixed.
+    const mount=new THREE.Group();
+    scene.add(mount);
+    let rock=0,velocity=0,load=0,mountPhase=0;
     let angle = 0,
       turboPhase = 0,
       atCycleEnd = false;
@@ -480,12 +509,12 @@ export default function EngineWorkspace({
           hasFramed = false;
         }
         if (assembly) {
-          scene.remove(assembly.root);
+          mount.remove(assembly.root);
           assembly.dispose();
         }
         if (assembly?.plan.cycle !== nextAssembly.plan.cycle) atCycleEnd = false;
         assembly = nextAssembly;
-        scene.add(assembly.root);
+        mount.add(assembly.root);
         drawLabels = engineLabels(assembly.root, assembly.plan);
         if (overlay.current) overlay.current.width = 0;
         const bounds = assembly.bounds;
@@ -541,7 +570,7 @@ export default function EngineWorkspace({
       seek: (value) => {
         if (!assembly) return;
         const cycle = assembly.plan.cycle;
-        // Keep the right endpoint at 720° (360° on a two-stroke) until
+        // Keep the exact cycle endpoint until
         // playback resumes, so dragging back never skips a cycle of the drive.
         const offset = atCycleEnd ? cycle : angle % cycle;
         const seekAngle = THREE.MathUtils.degToRad(value);
@@ -564,13 +593,7 @@ export default function EngineWorkspace({
         dirty = true;
       },
     };
-    let cycle = new EngineStartCycle(config);
     let cycleIdentity = config.gameMeta?.name ?? 'Custom engine';
-    let command = startCommand;
-    if (command?.action === 'stop') {
-      cycle.state = 'stopped';
-      cycle.rpm = 0;
-    }
     let visible = true,
       last = performance.now(),
       lastStats = -Infinity,
@@ -675,34 +698,12 @@ export default function EngineWorkspace({
         cycleIdentity = nextIdentity;
         turboHz = 0;
         heatUntil = 0;
-        // Audio starts a new cycle for a different named engine. Keep the last
-        // command token so an old ignition cut/start is not replayed on a swap.
-        cycle = new EngineStartCycle(state.config);
       }
-      let modelRpm = state.rpm;
-      if (state.config.applicationType === 'plane') {
-        cycle.config = state.config;
-        if (state.startCommand !== command) {
-          command = state.startCommand;
-          if (command?.action === 'restart') {
-            cycle.rpm = 0;
-            cycle.state = 'stopped';
-            cycle.start();
-          }
-          if (command?.action === 'stop') cycle.stop();
-        }
-        // Keep starts and ignition cuts on elapsed time even if WebGL misses
-        // frames. The visual warm-start solver accepts at most 100 ms per step.
-        if (state.running) {
-          for (let left = elapsed; left > 1e-7; left -= 0.1) cycle.step(Math.min(left, 0.1), state.rpm);
-        }
-        modelRpm = cycle.rpm;
-      }
+      const modelRpm = state.rpm;
       if (!visible) return;
       const firing =
         modelRpm > 0 && !state.point?.fuelCut && !state.point?.ignitionCut &&
-        !(state.config.engineLayout === 'rotary9' && state.config.rotaryBlip) &&
-        (state.config.applicationType !== 'plane' || cycle.firing > 0);
+        !(state.config.engineLayout === 'rotary9' && state.config.rotaryBlip);
       const advancing = !state.paused && state.running && modelRpm > 0;
       if (advancing) {
         atCycleEnd = false;
@@ -710,11 +711,14 @@ export default function EngineWorkspace({
         const time = elapsed * state.speed;
         angle += (modelRpm / 60) * TAU * time;
       }
+      const timing=state.point?.diesel
+        ? state.point.diesel.advance-state.point.diesel.delayDeg
+        : (state.point?.ignitionDeg??0);
       // Even while the model is frozen its sampled RPM and timing can change.
       if (
         visual.running !== state.running ||
         Math.round(visual.rpm) !== Math.round(modelRpm) ||
-        Math.round(10 * visual.ignitionDeg) !== Math.round(10 * (state.point?.ignitionDeg ?? 0))
+        Math.round(10 * visual.ignitionDeg) !== Math.round(10 * timing)
       )
         dirty = true;
       visual.config = state.config;
@@ -728,7 +732,7 @@ export default function EngineWorkspace({
       visual.chargeTempC = state.point?.chargeTempC ?? state.config.ambientTemp;
       visual.pr = state.point?.pr ?? 1;
       visual.compressorEff = state.point?.compressorEff ?? 0.72;
-      visual.ignitionDeg = state.point?.ignitionDeg ?? 0;
+      visual.ignitionDeg = timing;
       visual.speed = state.speed;
       if (lastLabels !== state.labels) dirty = true;
       if (visual.combustion !== state.combustion || visual.flow !== state.flow) dirty = true;
@@ -752,6 +756,24 @@ export default function EngineWorkspace({
         displayedRpm = rounded;
       }
       const current = view.current;
+      const lastRock=rock;
+      if (advancing&&allowMotion.current&&firing&&current.cylinder==null&&!current.hidden.size&&!assembly.plan.rotating) {
+        const idle=1/(1+(modelRpm/1750)**2);
+        const frequency=Math.min(6,modelRpm/60*state.speed*assembly.plan.count/(assembly.plan.cycle===2*TAU?2:1));
+        mountPhase=(mountPhase+Math.min(.1,elapsed)*frequency*TAU)%TAU;
+        const ripple=(.001+.004*idle)*Math.sin(mountPhase);
+        const target=ripple+.006*state.throttle;
+        velocity+=.115*(state.throttle-load);
+        const n=Math.ceil(Math.min(elapsed,.1)*120);
+        for(let i=0;i<n;i++){
+          const step=Math.min(elapsed,.1)/n;
+          velocity+=((target-rock)*600-velocity*32)*step;
+          rock=Math.max(-.012,Math.min(.012,rock+velocity*step));
+        }
+      }else{rock=0;velocity=0}
+      load=state.throttle;
+      mount.rotation.z=rock;
+      if(lastRock!==rock)dirty=true;
       if (!dirty && !advancing && !(dt > 0 && (turboHz > 0.1 || now < heatUntil)) && current === renderedView && firing === lastFiring)
         return;
       assembly.update(angle, current, turboPhase, firing, visual, dt);
@@ -759,6 +781,7 @@ export default function EngineWorkspace({
         !shadowView ||
         shadowView.hidden !== current.hidden ||
         shadowView.mode !== current.mode ||
+        (assembly.plan.layout==='rotary2' && shadowView.cylinder!==current.cylinder) ||
         shadowView.explode !== current.explode
       ) {
         shadeGround();
@@ -823,7 +846,7 @@ export default function EngineWorkspace({
     !valveView &&
     !hiddenParts.has('pistons') &&
     mode !== 'exploded' &&
-    (internals || mode === 'cutaway' || style === 'xray' || hiddenParts.has('block'));
+    (internals || mode === 'cutaway' || style === 'xray' || hiddenParts.has('block') || (!!spec && hiddenParts.has('covers')));
   const selectedPart = plan.parts.find((p) => p.id === selected);
   const button = (active = false) => `ew-button${active ? ' ew-active' : ''}`;
   function leaveValves() {
@@ -843,6 +866,50 @@ export default function EngineWorkspace({
     changeVisibility(next);
   }
   const hasFinish=!plan.radial && config.visualModel?.cooling !== 'air' && config.marineCombustion !== 'hot_bulb';
+  // A rotor close-up moves the camera onto the shaft axis. Restore the
+  // user's orbit and zoom when returning to the full assembly.
+  const rotorCamera=useRef<Viewpoint|null>(null);
+  useEffect(()=>{
+    if(!internals && rotorCamera.current){
+      commands.current.recall?.(rotorCamera.current);
+      rotorCamera.current=null;
+    }
+  },[internals]);
+  useEffect(()=>{
+    if(rotorCamera.current){
+      rotorCamera.current=null;
+      setInternals(false);
+      setCylinder(null);
+      requestAnimationFrame(()=>commands.current.reset?.());
+    }
+  },[identity]);
+  const savedLesson=useRef<null|(()=>void)>(null);
+  function endLesson(){
+    savedLesson.current?.();savedLesson.current=null;
+  }
+  function showStep(deg:number){
+    if(!savedLesson.current){
+      const savedView=commands.current.save?.();
+      savedLesson.current=()=>{
+        if(savedView)commands.current.recall?.(savedView);
+        setHidden(hidden);setInternals(internals);setMode(mode);setSelected(selected);
+        setCylinder(cylinder);setPaused(paused);setSpeed(speed);setOrbit(orbit);
+        setCombustion(combustion);setFlow(flow);setLabels(labels);setStyle(style);
+      }
+    }
+    leaveValves();setMode('assembled');setInternals(true);setHidden(new Set());
+    setOrbit(false);setCylinder(0);setSelected(null);setPaused(true);setSpeed(.01);
+    setCombustion(true);setFlow(true);setLabels(false);setStyle('workshop');
+    commands.current.seek?.(spec?deg:engineAngleFor(plan,plan.cylinders[0],deg));
+    requestAnimationFrame(()=>commands.current.preset?.('front'));
+  }
+  useEffect(()=>{
+    if (!inspecting && savedLesson.current) {
+      endLesson();
+      setTool('Parts');
+    }
+  },[inspecting]);
+  useEffect(()=>{if(savedLesson.current){endLesson();commands.current.reset?.()}},[identity,plan.cycle]);
   const activeTool=tool==='Finish'&&!hasFinish?'Parts':tool;
   return (
     <section
@@ -855,6 +922,7 @@ export default function EngineWorkspace({
           <div className="ew-eyebrow">ENGINE WORKSPACE</div>
           <h2>{identity}</h2>
           <p>
+            {spec ? <>{spec.rotors}-rotor Wankel <span>·</span> {spec.cc} cc per rotor</> : <>
             {plan.count} {plan.count === 1 ? 'cylinder' : 'cylinders'} <span>·</span>{' '}
             {config.engineCycle === 'two'
               ? 'Two-stroke'
@@ -865,7 +933,7 @@ export default function EngineWorkspace({
                   : plan.radial
                     ? 'Radial'
                     : config.valvetrainLayout.toUpperCase()}
-            {config.engineCycle !== 'two' && !config.sleeveValves && ` · ${config.valvesPerCylinder}V per cylinder`} <span>·</span>{' '}
+            {config.engineCycle !== 'two' && !config.sleeveValves && ` · ${config.valvesPerCylinder}V per cylinder`}</>} <span>·</span>{' '}
             {config.induction === 'na' ? 'Naturally aspirated' : config.induction === 'turbo' ? 'Turbocharged' : 'Supercharged'}
           </p>
         </div>
@@ -939,7 +1007,7 @@ export default function EngineWorkspace({
           </label>
           <select aria-label="Cut direction" value={axis} onChange={(e) => setAxis(e.target.value as 'x' | 'z')}>
             <option value="x">Across engine</option>
-            <option value="z">Along crankshaft</option>
+            <option value="z">{spec?'Along eccentric shaft':'Along crankshaft'}</option>
           </select>
         </div>
       )}
@@ -993,6 +1061,11 @@ export default function EngineWorkspace({
             )}
             {present ? (
               <div className="ew-presentation-name">{identity}</div>
+            ) : spec && internals && rotorCamera.current ? (
+              <div className="ew-valve-caption">
+                <span>{cylinder==null?'Rotor stack':'Rotor '+(cylinder+1)}</span>
+                <button className={button()} onClick={()=>{setCylinder(null);setInternals(false)}}>Return to engine</button>
+              </div>
             ) : valveView ? (
               <div className="ew-valve-caption">
                 <span>
@@ -1032,13 +1105,13 @@ export default function EngineWorkspace({
         </label>
       </div>
       <label className="ew-cycle">
-        <span>{plan.rotating ? 'Case angle' : 'Crank angle'}</span>
+        <span>{spec ? 'Shaft angle' : plan.rotating ? 'Case angle' : 'Crank angle'}</span>
         <input
           ref={scrub}
           aria-label="Cycle angle in degrees"
           type="range"
           min="0"
-          max={plan.cycle === TAU ? 360 : 720}
+          max={Math.round(THREE.MathUtils.radToDeg(plan.cycle))}
           step="1"
           defaultValue="0"
           onChange={(e) => {
@@ -1065,12 +1138,13 @@ export default function EngineWorkspace({
       />
       </div>
       <div className="ew-side">
-        <div ref={setDetailHost} className="ew-ci ew-probe" />
+        <div ref={setDetailHost} className="ew-ci ew-probe" hidden={activeTool==='Learn'} />
         <div className="modes" aria-label="Model tools">
-          {(['Parts','Finish','Overlays','Camera'] as const).map(name=>
-            name==='Finish'&&!hasFinish?null:<button key={name} aria-pressed={activeTool===name} onClick={()=>setTool(name)}>{name}</button>)}
+          {(['Parts','Learn','Finish','Overlays','Camera'] as const).map(name=>
+            name==='Finish'&&!hasFinish?null:<button key={name} aria-pressed={activeTool===name} onClick={()=>{if(tool!==name){endLesson();leaveValves();setTool(name)}}}>{name}</button>)}
         </div>
         <div className="ew-toolbody" key={activeTool}>
+          {activeTool==='Learn'&&<Learn key={identity+plan.cycle} rotary={!!spec} ported={config.engineCycle==='two'} show={showStep} finish={endLesson} play={()=>setPaused(false)} paused={paused} turning={running}/>}
           {activeTool==='Parts'&&(
         <details className="ew-parts" open>
           <summary>
@@ -1093,7 +1167,12 @@ export default function EngineWorkspace({
           </div>
           <div className="ew-part-actions">
             <button onClick={() => changeVisibility(new Set())}>Show all</button>
-            {!valveView && config.engineCycle !== 'two' && !config.sleeveValves && (
+            {spec&&<button onClick={()=>{
+              rotorCamera.current??=commands.current.save?.()??null;
+              setCylinder(cylinder??0);setSelected(null);setMode('assembled');setInternals(true);setCombustion(true);
+              requestAnimationFrame(()=>commands.current.preset?.('front'));
+            }}>Inspect rotors</button>}
+            {!spec && !valveView && config.engineCycle !== 'two' && !config.sleeveValves && (
               <button
                 onClick={() => {
                   setPaused(true);
@@ -1128,15 +1207,15 @@ export default function EngineWorkspace({
           <details className="ew-finish" open>
             <summary>Workshop finish</summary>
             <label>
-              Valve cover
+              {spec?'Front cover':'Valve cover'}
               <select
-                aria-label="Valve cover style"
+                aria-label={spec?'Front cover style':'Valve cover style'}
                 value={appearance.cover}
                 onChange={(e) => finish({ cover: e.target.value as AssemblyAppearance['cover'] })}
               >
                 <option value="ribbed">Ribbed alloy</option>
                 <option value="smooth">Smooth pressed cover</option>
-                <option value="classic">Classic rocker boxes</option>
+                <option value="classic">{spec?'Classic concentric rings':'Classic rocker boxes'}</option>
               </select>
             </label>
             <div className="ew-swatches">
@@ -1144,24 +1223,25 @@ export default function EngineWorkspace({
                 <button
                   key={name}
                   title={name}
-                  aria-label={`${name} valve covers`}
+                  aria-label={name+(spec?' front cover':' valve covers')}
                   aria-pressed={appearance.colour === colour}
                   style={{ background: colour }}
                   onClick={() => finish({ colour })}
                 />
               ))}
               <input
-                aria-label="Custom valve cover colour"
+                aria-label={spec?'Custom front cover colour':'Custom valve cover colour'}
                 type="color"
                 value={appearance.colour}
                 onChange={(e) => finish({ colour: e.target.value })}
               />
             </div>
-            <p>Finish saved for this engine.</p>
+            <p>{spec?'Colour applies to the front cover and painted intake parts. ':''}Finish saved for this engine.</p>
           </details>
         )}
           {activeTool==='Overlays'&&<>
             <h3>Model overlays</h3>
+            {!plan.rotating&&<label className="motion"><input type="checkbox" checked={motion} onChange={e=>setMotion(e.target.checked)}/> Engine movement on mounts</label>}
       <div className="ew-tools">
         <button
           className={button(combustion && canSeeBurn)}

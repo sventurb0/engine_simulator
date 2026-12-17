@@ -1,3 +1,4 @@
+import { silencers } from './carExhaust';
 import * as THREE from 'three';
 import type { SimConfig } from '../EngineSimulatorV2';
 import type { AssemblyPlan } from './engineAssembly';
@@ -166,8 +167,9 @@ function buildLine(
     cyl(group, 0.074 * b, 0.15 * b, m.brass, x, y + outer + 0.053 * b, z + 0.22 * b);
     z += 0.76 * b;
   }
-  for (let i = 0; i < (config.silencerCount ?? 0); i++) {
-    const size = Math.cbrt((config.silencerVolumeL ?? 8) / 8);
+  const fitted = silencers(config);
+  for (let i = 0; i < fitted.count; i++) {
+    const size = Math.cbrt(fitted.litres / 8);
     const outer = Math.max(r + 0.105 * b, b * (0.215 + 0.165 * size));
     const length = b * (0.49 + 0.95 * size);
     const rolled = outer + 0.025 * b;

@@ -13,7 +13,8 @@ await build({
     contents:
       app +
       `
-      export { presets, configForPreset, defaultConfig };
+      export { presets, rotaryPresets, configForPreset, defaultConfig };
+      export { silencers, exhaustResponse } from './lib/carExhaust';
       export { planAssembly } from './lib/engineAssembly';
       export { inductionLayout } from './lib/engineInductionScene';
       export { buildTail, buildDownpipe } from './lib/engineExhaust';
@@ -28,7 +29,7 @@ await build({
   loader: { '.css': 'empty' },
   outfile: out,
 });
-const { presets, configForPreset, defaultConfig, planAssembly, inductionLayout, buildDownpipe, buildTail } = await import(
+const { presets, rotaryPresets, silencers, exhaustResponse, configForPreset, defaultConfig, planAssembly, inductionLayout, buildDownpipe, buildTail } = await import(
   pathToFileURL(out).href
 );
 let runs = 0;
@@ -96,6 +97,28 @@ function inspect(config) {
 }
 try {
   const configs = presets.map(configForPreset);
+  const cars = [...configs, ...rotaryPresets.map(configForPreset)].filter(c=>c.applicationType==='car');
+  for (const car of cars) {
+    for (const pedal of [0, .5, 1]) {
+      const rpm = car.idleRpm + pedal*(car.redline-car.idleRpm);
+      let previous = 0;
+      for (const [exhaustType,count] of [['restrictive',2],['street',1],['performance',1],['race',0]]) {
+        const c = {...car,exhaustType,silencerCount:undefined,silencerVolumeL:undefined};
+        assert.equal(silencers(c).count,count);
+        const response = exhaustResponse(c,rpm,pedal);
+        assert.ok(response.gain>previous*1.25, car.gameMeta?.name+' '+exhaustType);
+        previous=response.gain;
+        assert.equal(response.chambers,count);
+        assert.ok(Object.values(response).every(Number.isFinite));
+        const chamber = (silencerCount,silencerVolumeL)=>exhaustResponse({...c,silencerCount,silencerVolumeL},rpm,pedal);
+        const small=chamber(1,3), large=chamber(1,15);
+        assert.ok(chamber(0,3).gain>small.gain && small.gain>large.gain && large.gain>chamber(2,15).gain);
+        assert.ok(large.edge<small.edge && large.delay>small.delay);
+        assert.deepEqual(chamber(0,1),chamber(0,25),'inactive chamber volume has no effect');
+      }
+    }
+  }
+  console.log('PASS',cars.length,'car exhaust responses at idle, part and full throttle');
   for (const config of configs) inspect(config);
   for (const engineLayout of new Set(configs.map((c) => c.engineLayout))) {
     for (const headerType of ['cast', 'shorty', 'fourone'])

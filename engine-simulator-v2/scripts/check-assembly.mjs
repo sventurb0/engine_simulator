@@ -7,8 +7,8 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 const out = root + 'node_modules/.cache/assembly-check.mjs';
 await fs.mkdir(root + 'node_modules/.cache', { recursive: true });
 const app = await fs.readFile(root + 'src/EngineSimulatorV2.tsx', 'utf8');
-await build({ stdin: { contents: app + '\nexport { presets, configForPreset, defaultConfig, sanitizeConfig };\nexport { planAssembly, cylinderMotion, valveLift, valveLayout, camLobePhase, TAU } from "./lib/engineAssembly";\nexport { createEngineAssembly } from "./lib/engineAssemblyScene";\nexport { inductionLayout } from "./lib/engineInductionScene";', resolveDir: root + 'src', loader: 'tsx' }, tsconfig: root + 'tsconfig.app.json', bundle: true, platform: 'node', format: 'esm', loader: { '.css': 'empty' }, outfile: out });
-const { presets, configForPreset, defaultConfig, sanitizeConfig, planAssembly, cylinderMotion, valveLift, valveLayout, camLobePhase, TAU, createEngineAssembly, inductionLayout } = await import(pathToFileURL(out).href);
+await build({ stdin: { contents: app + '\nexport { presets, configForPreset, defaultConfig, sanitizeConfig };\nexport { crankEnvelope, timingPlane } from "./lib/clearance";\nexport { planAssembly, cylinderMotion, valveLift, valveLayout, camLobePhase, TAU } from "./lib/engineAssembly";\nexport { createEngineAssembly } from "./lib/engineAssemblyScene";\nexport { inductionLayout } from "./lib/engineInductionScene";', resolveDir: root + 'src', loader: 'tsx' }, tsconfig: root + 'tsconfig.app.json', bundle: true, platform: 'node', format: 'esm', loader: { '.css': 'empty' }, outfile: out });
+const { crankEnvelope, timingPlane, presets, configForPreset, defaultConfig, sanitizeConfig, planAssembly, cylinderMotion, valveLift, valveLayout, camLobePhase, TAU, createEngineAssembly, inductionLayout } = await import(pathToFileURL(out).href);
 let cylinderChecks = 0, sceneChecks = 0, maxTriangles = 0, maxDraws = 0;
 try {
   for (const count of [1, 2, 3, 4, 5]) {
@@ -70,6 +70,16 @@ try {
   }
   for (const preset of presets) {
     const config = configForPreset(preset), plan = planAssembly(config);
+    if (!plan.radial) {
+      const b = plan.bore;
+      const boltSweep = plan.radius + b * Math.hypot(.243, .115);
+      assert.ok(crankEnvelope(plan) > boltSweep + .035 * b, preset.name + ' crankcase margin');
+      for (let bank = 0; bank < plan.bankCount; bank++) {
+        const face = Math.min(...plan.cylinders.filter(c => c.bank === bank).map(c => c.z)) - .54 * b;
+        const offset = (face - timingPlane(plan, bank)) / b;
+        assert.ok(offset >= .10 && offset <= .64, preset.name + ' timing offset ' + offset);
+      }
+    }
     assert.equal(plan.cylinders.length, plan.count, preset.name);
     assert.equal(new Set(plan.cylinders.map(c => c.index)).size, plan.count);
     for (const c of plan.cylinders) {

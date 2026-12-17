@@ -234,7 +234,7 @@ export function buildIntake(config: SimConfig, plan: AssemblyPlan, cylinders: Cy
     return;
   }
   const portInjection = config.injectionType === 'port' || config.injectionType === 'dual';
-  const directInjection = config.injectionType === 'direct' || config.injectionType === 'dual';
+  const directInjection = !config.dieselId && (config.injectionType === 'direct' || config.injectionType === 'dual');
   const baseY = config.engineCycle === 'two' ? plan.rod - plan.radius + plan.pistonHeight / 2 + b * 0.15 : deck + b * 0.17;
   const reach = Math.max(1.08 * b, Math.min(1.6 * b, (deck + b * 0.6) * Math.tan(angle) - b * 0.55));
   const profile = !open && buildProfileIntake(config, plan, cylinders, ctx, -reach, deck + 0.37 * b);

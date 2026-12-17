@@ -1,3 +1,4 @@
+import {timingPlane} from './clearance';
 import { engineProfile } from './engineProfiles';
 import * as THREE from 'three';
 import type { SimConfig } from '../EngineSimulatorV2';
@@ -156,7 +157,7 @@ function timingDrive(
         0,
         -b * 0.0255,
       );
-      if (idler) cyl(gear, 0.033 * b, ctx.front - z + b * 0.29, dark, x, y, (ctx.front + z + b * 0.18) / 2, 'z', 10);
+      if (idler) cyl(gear, 0.033 * b, ctx.front + b * .36 - z, dark, x, y, (ctx.front + z + b * .36) / 2, 'z', 10);
       else cyl(member, b * 0.039, b * 0.07, brass, 0, 0, 0, 'z', 6);
       updates.push((angle) => {
         member.rotation.z = offset + direction * angle * ratio;
@@ -259,7 +260,7 @@ export function buildValveGear(
   const axial = [...seats].sort((a, b) => a.z - b.z);
   const camY = ohv ? Math.max(b * 0.84, plan.radius + b * 0.22) : deck + b * 0.774;
   const camXs = ohv ? [b * 0.78] : twin ? [-b * 0.347, b * 0.347] : [0];
-  const driveZ = front - b * (0.195 + cylinders[0].bank * 0.099);
+  const driveZ = timingPlane(plan,cylinders[0].bank);
   const mixed = config.camDrive === 'belt_chain' && twin && !ohv;
   const end = centreZ + bankLength / 2 + (mixed ? 0.12 * b : 0);
   const shafts: THREE.Group[] = [];

@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { jumo004B } from '../data/aircraftInstallations';
-import { makeJetCycles } from '../lib/aircraftJetAudio';
+import { makeJetCycles, makeJetStarter } from '../lib/aircraftJetAudio';
 
-type Channels={context:AudioContext; roar:AudioBufferSourceNode; intake:AudioBufferSourceNode; roarMix:GainNode; intakeMix:GainNode; output:GainNode};
+type Channels={starter:AudioBufferSourceNode; starterMix:GainNode; context:AudioContext; roar:AudioBufferSourceNode; intake:AudioBufferSourceNode; roarMix:GainNode; intakeMix:GainNode; output:GainNode};
 
 export function JumoBench({ onStart }: {onStart:()=>void}) {
   const [enabled,setEnabled]=useState(true);
@@ -12,25 +12,37 @@ export function JumoBench({ onStart }: {onStart:()=>void}) {
   const spoolRef=useRef(0);
   const audio=useRef<Channels|null>(null);
   const max=jumo004B.ratedRpm;
+  const ignition=.125;
+  const lit=running && spool>=ignition;
   useEffect(()=>{
     let frame=0;
     let previous=performance.now();
     const tick=(time:number)=>{
       const seconds=Math.min(.075,(time-previous)/1000);
       previous=time;
-      const target=running ? .36+.64*throttle : 0;
       const current=spoolRef.current;
+      // Crank independently of the throttle until the combustor lights.
+      const target=running ? current<ignition ? .49 : .36+.64*throttle : 0;
       const response=target>current ? (current<.50?5.5:3.2) : 2.8;
-      const next=current+(target-current)*(1-Math.exp(-seconds/response));
+      const speed=current+(target-current)*(1-Math.exp(-seconds/response));
+      const next=!running && speed<.003 ? 0 : speed;
       spoolRef.current=next;
       setSpool(next);
       const voice=audio.current;
       if(voice) {
         const now=voice.context.currentTime;
-        voice.roar.playbackRate.setTargetAtTime(Math.max(.05,next),now,.05);
-        voice.intake.playbackRate.setTargetAtTime(Math.max(.05,next),now,.05);
-        voice.roarMix.gain.setTargetAtTime(running?(.26+.62*throttle)*Math.min(1,next/.36):0,now,.045);
-        voice.intakeMix.gain.setTargetAtTime(next*(.13+.15*next),now,.07);
+        const firing=running && next>=ignition;
+        const assist=running?Math.min(1,Math.max(0,(.29-next)/.105)):0;
+        const flare=firing?Math.exp(-(next-ignition)/.046):0;
+        voice.starter.playbackRate.setTargetAtTime(.34+.82*Math.min(1,next/.17),now,.07);
+        voice.starterMix.gain.setTargetAtTime(assist*.29,now,.075);
+        voice.roar.playbackRate.setTargetAtTime(Math.max(.06,next+.36*flare),now,.05);
+        voice.intake.playbackRate.setTargetAtTime(.16+.84*next,now,.05);
+        const roar=firing?(.26+.62*throttle)*Math.min(1,next/.36)+.41*flare:0;
+        voice.roarMix.gain.setTargetAtTime(roar,now,firing?.083:.052);
+        // Fuel cuts immediately. The free spool keeps moving air.
+        const airflow=running?next*(.13+.15*next):.57*next**.68;
+        voice.intakeMix.gain.setTargetAtTime(airflow,now,.09);
         voice.output.gain.setTargetAtTime(enabled?.48:0,now,.045);
       }
       if(running||next>.001) frame=requestAnimationFrame(tick);
@@ -63,8 +75,8 @@ export function JumoBench({ onStart }: {onStart:()=>void}) {
             loop.start();
             return {loop,mix};
           };
-          const roar=layer(exhaust),intake=layer(propeller);
-          audio.current={context,roar:roar.loop,intake:intake.loop,roarMix:roar.mix,intakeMix:intake.mix,output};
+          const roar=layer(exhaust),intake=layer(propeller),starter=layer(makeJetStarter(sampleRate));
+          audio.current={context,starter:starter.loop,starterMix:starter.mix,roar:roar.loop,intake:intake.loop,roarMix:roar.mix,intakeMix:intake.mix,output};
         }
         void audio.current.context.resume().catch(()=>{});
       } catch {
@@ -78,8 +90,9 @@ export function JumoBench({ onStart }: {onStart:()=>void}) {
     <p className="text-xs text-slate-400">Eight-stage axial compressor · six combustion chambers · one turbine stage. Me 262 installation uses two engines. This bench runs one.</p>
     <div className="grid grid-cols-2 gap-3 text-sm">
       <span>{Math.round(spool*max).toLocaleString()} RPM</span>
-      <span>{(running?jumo004B.thrustN*spool**2.6/1000:0).toFixed(2)} kN static thrust</span>
+      <span>{(lit?jumo004B.thrustN*spool**2.6/1000:0).toFixed(2)} kN static thrust</span>
     </div>
+    <div className="text-xs text-sky-200" role="status">{running?(lit?(spool<.29?'Light-off':'Running'):'Starter engaged'):spool>0?'Spooling down':'Stopped'}</div>
     <label className="grid gap-1 text-sm">Turbine throttle
       <input type="range" min={0} max={100} value={Math.round(throttle*100)} onChange={e=>setThrottle(Number(e.target.value)/100)}/>
     </label>
