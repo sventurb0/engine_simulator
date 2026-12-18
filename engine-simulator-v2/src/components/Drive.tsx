@@ -1,6 +1,7 @@
 import { useEffect, useRef, type ReactNode } from 'react';
 import { clamp } from '../lib/engineAudioPrimitives';
-import { ratios, type RoadState, coupledRpm } from '../lib/roadLoad';
+import {boxes,count,hasAuto,type Transmission} from "../lib/transmissions";
+import { gearRatio, type RoadState, coupledRpm } from '../lib/roadLoad';
 function Dial({
   value,
   min,
@@ -84,6 +85,9 @@ type Props = {
   propLoad?: number;
   setNeutral?: (neutral:boolean)=>void;
   road?: RoadState;
+  transmission:Transmission;
+  openTransmission:()=>void;
+  mode:(automatic:boolean)=>void;
   gear: (i: number) => void;
   shift: boolean;
   brake: (value: number) => void;
@@ -98,8 +102,9 @@ type Props = {
 export function Drive(p: Props) {
   const road = p.road,
     gear = road?.gear ?? -1;
+  const box=boxes[p.transmission.id], top=count(box), variable=box.kind==='cvt';
   const allowed = (g: number) =>
-    !p.shift && g >= -1 && g <= 6 && (!road || g <= 0 || coupledRpm({ ...road, gear: g }) <= p.redline - 100);
+    !p.shift && g >= -1 && g <= top && (!road || g <= 0 || coupledRpm({ ...road, gear: g }) <= p.redline - 100);
   const gasButton = useRef<number | null>(null);
   const latest = useRef(p);
   latest.current = p;
@@ -134,9 +139,9 @@ export function Drive(p: Props) {
       }
       if(a.marine && !e.repeat && (e.code==='KeyN'||e.code==='KeyG'))a.setNeutral?.(e.code==='KeyN');
       if (!a.car || a.shift || e.repeat) return;
-      if (e.code === 'KeyE' && g < 6) a.gear(Math.max(1, g + 1));
+      if (e.code === 'KeyE' && g < count(boxes[a.transmission.id])) a.gear(Math.max(1, g + 1));
       if (e.code === 'KeyQ' && g > 0) a.gear(g - 1);
-      if (/^Digit[0-6]$/.test(e.code)) a.gear(+e.code.slice(-1));
+      if (/^Digit[0-9]$/.test(e.code)) a.gear(+e.code.slice(-1));
     };
     function up(e: KeyboardEvent) {
       if (gas && e.code === 'KeyW') {
@@ -184,7 +189,7 @@ export function Drive(p: Props) {
         />
         <div className="gear-window">
           <small>{p.car ? 'GEAR' : 'DRIVE'}</small>
-          <strong>{!p.car ? (p.marine ? (p.neutral?'N':'P') : '–') : gear === -1 ? '–' : gear || 'N'}</strong>
+          <strong>{!p.car ? (p.marine ? (p.neutral?'N':'P') : '–') : gear === -1 ? '–' : gear ? variable?'D':gear : 'N'}</strong>
           <span>
             {!p.running
               ? 'Paused'
@@ -197,7 +202,7 @@ export function Drive(p: Props) {
                     : !road
                       ? 'Bench'
                       : gear
-                        ? ratios[gear].toFixed(2) + ' ∶ 1'
+                        ? gearRatio(road).toFixed(3) + ' ∶ 1'
                         : 'Neutral'}
           </span>
           {road && <b>{speed.toFixed(0)} mph</b>}
@@ -217,19 +222,25 @@ export function Drive(p: Props) {
         />}
       </div>
       {p.car && (
-        <div className="shifter" aria-label="Gear selection">
-          {[-1, 0, 1, 2, 3, 4, 5, 6].map((i) => (
+        <>
+        <div className="drive-box">
+          <button aria-label="Transmission" onClick={p.openTransmission}>Transmission · {box.name} ↗</button>
+          {hasAuto(box)&&<div className="tx-mode">{['Manual','Auto'].map((label,i)=>
+            <button key={label} aria-pressed={(road?.automatic??p.transmission.automatic)===!!i} onClick={()=>p.mode(!!i)}>{label}</button>)}</div>}
+        </div>
+        <div className="shifter" aria-label="Gear selection" style={{gridTemplateColumns:'1.65fr repeat('+(top+1)+',minmax(0,1fr))'}}>
+          {Array.from({length:top+2},(_,i)=>i-1).map((i) => (
             <button
               key={i}
-              aria-label={i === -1 ? 'Test bench' : i ? 'Gear ' + i : 'Neutral'}
+              aria-label={i === -1 ? 'Test bench' : i ? variable?'CVT drive':'Gear ' + i : 'Neutral'}
               aria-pressed={gear === i}
               disabled={!allowed(i)}
               onClick={() => p.gear(i)}
             >
-              {i === -1 ? 'Bench' : i || 'N'}
+              {i === -1 ? 'Bench' : i ? variable?'D':i : 'N'}
             </button>
           ))}
-        </div>
+        </div></>
       )}
       <div className="pedals">
         <label>
@@ -281,17 +292,17 @@ export function Drive(p: Props) {
             </label>
             <div className="paddles">
               <button disabled={gear < 1 || !allowed(gear - 1)} onClick={() => p.gear(gear - 1)}>
-                − Down
+                {variable?'N':'− Down'}
               </button>
               <button disabled={!allowed(gear + 1)} onClick={() => p.gear(Math.max(1, gear + 1))}>
-                + Up
+                {variable?'D':'+ Up'}
               </button>
             </div>
           </>
         )}
       </div>
       {p.marine && <small className="key-hint">W throttle　 N neutral　 G in gear</small>}
-      {p.car && <small className="key-hint">W throttle　 S brake　 Q / E shift　 0 neutral　 1–6 gears</small>}
+      {p.car && <small className="key-hint">W throttle　 S brake　 {variable?'0 neutral　 1 drive':'Q / E shift　 0 neutral　 1–'+top+' gears'}</small>}
       {p.children}
     </section>
   );

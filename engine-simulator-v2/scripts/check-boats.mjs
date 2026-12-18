@@ -7,7 +7,7 @@ fs.mkdirSync(root+'node_modules/.cache',{recursive:true});
 await build({stdin:{contents:fs.readFileSync(root+'src/EngineSimulatorV2.tsx','utf8')+'\nexport {switchMarine,solvePoint,boatPresets,configForPreset,solveDynoPoint,buildDynoSweep,sanitizeConfig,sanitizePreset,resolveIdleRpm,stepRuntime,presets};',resolveDir:root+'src',loader:'tsx'},tsconfig:root+'tsconfig.app.json',bundle:true,platform:'node',format:'esm',outfile:out});
 const m=await import(out);
 assert.equal(m.boatPresets.length,20);assert.equal(new Set(m.boatPresets.map(p=>p.name)).size,20);
-assert.equal(m.presets.filter(p=>p.group==='factory').length,240);
+assert.equal(m.presets.filter(p=>p.group==='factory').length,241);
 const rms=a=>Math.sqrt(a.reduce((s,x)=>{assert.ok(Number.isFinite(x));assert.ok(Math.abs(x)<4);return s+x*x;},0)/a.length);
 function render(c,sr=48000,seconds=1){
  const p=acousticProfileFor({...c,acousticIdleRpm:m.resolveIdleRpm(c)}),engine=new EngineAcousticModel(sr);

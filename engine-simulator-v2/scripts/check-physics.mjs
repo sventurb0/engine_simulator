@@ -65,7 +65,14 @@ assert.ok(m.solvePoint(turboConfig,reopened).boostPsi>earlyPoint.boostPsi,'faste
 const small={...c,intakePlenumL:.5},large={...c,intakePlenumL:6};
 assert.ok(m.solvePoint(small,run(small,held,1,12)).mapKpa>m.solvePoint(large,run(large,held,1,12)).mapKpa);
 const twins=m.solveDynoPoint({...turboConfig,turboCount:2},4000);
-close(twins.correctedAirLbMin*2,m.solveDynoPoint(turboConfig,4000).correctedAirLbMin);
+// A second unit can change available boost. Verify the split at actual airflow.
+const single=m.solveDynoPoint(turboConfig,4000);
+close(twins.correctedAirLbMin*2/twins.airLbMin,single.correctedAirLbMin/single.airLbMin);
+assert.ok(twins.boostPsi<single.boostPsi,'less exhaust flow per unit at high demand');
+// Below both limits the original half-flow check should hold exactly.
+const lowBoost={...turboConfig,wastegateBasePsi:5,targetBoostPsi:9};
+close(m.solveDynoPoint({...lowBoost,turboCount:2},4000).correctedAirLbMin*2,
+  m.solveDynoPoint(lowBoost,4000).correctedAirLbMin);
 console.log('PASS: turbo rise, steady convergence, coast, fuel cut, reopening, plenum and twin flow.');
 let checked=0;
 // Transient systems share the same state in the live solver and the audio controls.
@@ -124,5 +131,5 @@ for(const preset of m.presets.filter(p=>p.group==='factory')){
  }
 }
 const odd=m.buildDynoSweep({...c,redline:6537});assert.equal(odd.at(-1).rpm,6537,'include exact redline');
-console.log(`PASS: units, energy balance, weather, fuel blends, mixture/timing, intercooling, blower losses, signed acceleration and ${checked} shared dyno points across 240 engines.`);
+console.log(`PASS: units, energy balance, weather, fuel blends, mixture/timing, intercooling, blower losses, signed acceleration and ${checked} shared dyno points across 241 engines.`);
 fs.unlinkSync(bundlePath);fs.unlinkSync(mathPath);

@@ -730,6 +730,10 @@ class WankelVoice {
         this.strength=(1+rough*(charge-1))*(1+mismatch+wobble*(.03+.055*this.texture+rough*.18));
         this.ripple=(strong?.056:-.044)+.052*wobble;
         e.lastPulseAmplitude=this.strength*e.fuel;
+        if(t.petrol){
+          e.lastPulseAmplitude*=cut?0:t.firing===1?1:e.petrolStart.catchStrength(t.firing);
+          e.petrolStart.stroke(t.petrol,e.rpm,e.lastPulseAmplitude);
+        }
         e.events++;
         const fraction=this.phase/advance;
         // Pumping continues on a closed throttle, without firing.
@@ -778,6 +782,10 @@ class WankelVoice {
       e.lastR=note+e.transitionR;if(right)right[i]=e.lastR;
       inlet[i]=e.lastI=induction*this.inletGain+e.transitionI;
       caseSound[i]=e.lastM=casing+e.transitionM;
+      if(t.petrol){
+        e.petrolStart.mix(e,outputs,i);
+        e.lastL=left[i];e.lastR=right?right[i]:left[i];e.lastI=inlet[i];e.lastM=caseSound[i];
+      }
       e.lastProp=e.transitionP;if(air)air[i]=e.lastProp;
     }
   }
@@ -1271,6 +1279,89 @@ class MarineVoice {
   }
 }
 
+// Starter, compression and key-off sounds share the existing firing order.
+// Separate random sequence so brush noise cannot alter the running voice.
+class PetrolMechanics {
+  constructor(p,sr){
+    this.sr=sr;this.seed=31257;
+    this.rotary=p.layout==='rotary2';
+    const scale=this.rotary?1.14:clamp(88/(p.boreMm||86),.74,1.28);
+    this.size=1/scale;
+    this.teeth=this.rotary?108:Math.round(132/scale);
+    this.mass=new PortMode(sr,89*scale,.010);
+    this.housing=new PortMode(sr,236*scale,.006);
+    this.drive=new PortMode(sr,470*scale,.003);
+    this.latch=new PortMode(sr,1420*scale,.002);
+    this.pipe=new PortMode(sr,71*scale,.013);
+    this.rate=1-Math.exp(-1/(.017*sr));
+    this.decay=Math.exp(-1/(.032*sr));
+    this.armature=this.phase=this.contact=this.kick=this.breath=this.pulse=this.motor=this.brush=0;
+    this.gain=1;
+  }
+  noise(){
+    this.seed=(Math.imul(this.seed,1664525)+1013904223)>>>0;
+    return this.seed/2147483648-1;
+  }
+  update(s){
+    if(s?.state!==this.state){
+      if(s?.state==='cranking')this.contact+=.42;
+      if(s?.state==='catching')this.first=true;
+      if(s?.state==='coasting')this.contact+=.06;
+      if(s?.state==='stopped'&&this.state==='coasting'){this.kick+=.29;this.contact+=.12;}
+      this.state=s?.state;
+    }
+    if(this.engaged&&!s?.starterSpeed)this.contact+=.21;
+    this.engaged=!!s?.starterSpeed;
+  }
+  catchStrength(firing){
+    if(!firing)return 0;
+    if(this.first){this.first=false;return 1.48;}
+    return (1+this.noise())*.5>firing?0:.83+.35*firing+.18*this.noise();
+  }
+  stroke(s,rpm,hit){
+    const speed=clamp(rpm/2300,0,1);
+    const force=(1-s.firing)*(.85+.15*this.noise());
+    this.kick+=force*(this.rotary?.105:.14)*(1-.54*speed);
+    this.breath+=force*.86;
+    this.pulse+=force*(.046+.028*speed)+hit*(1-s.firing)*.48;
+  }
+  mix(e,out,i){
+    const s=e.target.petrol,[left,air,block,right]=out;
+    const rpm=e.rpm, speed=clamp(rpm/1500,0,1);
+    // Preserve valve train and pumping whilst turning, let the last exhaust
+    // pulse decay naturally, then suppress the steady model's idle noise.
+    const wanted=s.firing?1:s.state==='coasting'?.12+.40*speed:0;
+    this.gain+=(wanted-this.gain)*this.rate;
+    this.motor+=(s.starterSpeed-this.motor)*this.rate*(s.starterSpeed?1:.35);
+    const n=this.noise();
+    this.brush+=.21*(n-this.brush);
+    const strain=clamp(this.breath,0,1);
+    // The armature slows under each compression, then briefly freewheels
+    // when the pinion disengages. Keep its harmonics below the gear hiss.
+    const rotation=this.motor*(this.rotary?305:213)*(1-.31*strain+.09*this.brush);
+    this.armature=(this.armature+rotation/this.sr)%1;
+    const angle=2*Math.PI*this.armature;
+    const whirr=(Math.sin(angle)+.46*Math.sin(2*angle)+.18*Math.sin(3*angle))*(.74+.42*n);
+    this.phase+=rpm*this.teeth/(60*this.sr)*(1+.19*n-.24*strain);
+    let tooth=0;
+    if(this.phase>=1){this.phase--;tooth=(.55+.45*n)*this.motor;}
+    const buzz=this.motor*(.42+.92*strain);
+    const low=this.mass.tick(this.kick+this.contact*.16);
+    const mid=this.housing.tick(this.kick*.36+this.contact*.55+buzz*.008*n);
+    const gear=this.drive.tick(.105*tooth*(.48+strain)+.014*buzz*n);
+    const click=this.latch.tick(this.contact+.18*this.kick+.020*buzz*n);
+    const exhaust=this.pipe.tick(this.pulse)*e.active*.24;
+    const caseNote=(.21*low+.22*mid+.24*gear+.32*click+buzz*(.06*this.brush+.036*whirr))*this.size;
+    const moving=this.breath*(.043+.024*speed)+.018*buzz;
+    left[i]=left[i]*this.gain+exhaust;
+    if(right)right[i]=right[i]*this.gain+exhaust;
+    air[i]=air[i]*this.gain+e.active*moving*this.brush;
+    block[i]=block[i]*this.gain+e.active*caseNote;
+    this.kick=this.contact=this.pulse=0;
+    this.breath*=this.decay;
+  }
+}
+
 export class EngineAcousticModel {
   constructor(sr=48000){this.sr=sr;this.phase=0;this.slot=0;this.events=0;this.seed=713;this.rpm=900;this.throttle=0;this.load=0;this.active=0;this.fuel=1;this.cut=false;this.target={rpm:900,throttle:0,load:0,active:false};this.configure(acousticProfileFor({engineLayout:'i4'}));this.huntPhase=0;this.drivePhase=0;this.pumpPhase=0;this.injectorEnv=0;this.pumpEnv=0;this.rippleRpm=0;this.lastPulseAmplitude=0;}
   configure(profile){
@@ -1280,6 +1371,7 @@ export class EngineAcousticModel {
     this.transitionI=this.lastI??0;this.transitionM=this.lastM??0;this.active=0;
     this.profile=profile;this.slot=0;this.phase=0;this.index=0;
     this.boat=profile.marine?new MarineVoice(profile,this.sr):null;
+    this.petrolStart=profile.car||profile.layout==='rotary2'?new PetrolMechanics(profile,this.sr):null;
     this.airStart=profile.plane?new AircraftMechanics(profile,this.sr):null;
     this.special=profile.layout==='compression'?new CompressionVoice(profile,this.sr):
       profile.layout==='rotary2'?new WankelVoice(profile,this.sr):null;
@@ -1319,6 +1411,13 @@ export class EngineAcousticModel {
   }
   update(message){
     if(message.components?.id)this.configure(message.components);
+    if(this.petrolStart){
+      this.petrolStart.update(message.petrol);
+      if(message.petrol?.firing===0){
+        this.lastPulseAmplitude=0;
+        if(message.rpm<40){this.rpm=message.rpm;this.carDrift=0;}
+      }
+    }
     if(this.special){this.target={...this.target,...message};return;}
     if(this.profile.aircraftSource&&this.profile.injection==='carb'&&Number.isFinite(message.throttle)){
       // Stored manifold fuel gives a brief over-rich exhaust on a sharp lift.
@@ -1479,7 +1578,7 @@ export class EngineAcousticModel {
       this.rippleRpm=this.rpm*lope*.07*inertiaScale*hunt;
       if(cycle)cycle.advance(this);
       if(gas)gas.advance(cycle,this);
-      const eventRpm=Math.max(0,this.rpm+(gas?gas.rpmDelta:0)+this.rippleRpm+(cycle?cycle.rpmRipple-cycle.slope:0)+(p.aircraftSource?this.shaftDrift:this.carDrift));
+      const eventRpm=t.petrol&&t.rpm===0?0:Math.max(0,this.rpm+(gas?gas.rpmDelta:0)+this.rippleRpm+(cycle?cycle.rpmRipple-cycle.slope:0)+(p.aircraftSource?this.shaftDrift:this.carDrift));
       const uneven=this.boat && t.marine ? this.boat.speedFactor*(1-clamp(this.rpm/p.redline,0,1)):0;
       const ripple=uneven?uneven*(.057*Math.sin(2*Math.PI*this.boat.crankAngle)+.054*this.boat.flutter):0;
       const step=eventRpm*(1+ripple)/(p.twoStroke?60:120)*p.cylinders/sr;
@@ -1547,7 +1646,7 @@ export class EngineAcousticModel {
         const relative=clamp((this.rpm-p.idle)/Math.max(1,p.redline-p.idle),0,1);
         this.skirtHit+=relative*relative*volume/Math.sqrt(p.cylinders);
         const firing=t.ignitionCut?0:clamp(t.firing??1,0,1);
-        const catches=firing===1?1:this.airStart?this.airStart.catchStrength(firing):this.boat?this.boat.catchStrength(firing):(this.noise()+1)/2<firing?(.6+.4*firing):0;
+        const catches=firing===1?1:t.petrol?this.petrolStart.catchStrength(firing):this.airStart?this.airStart.catchStrength(firing):this.boat?this.boat.catchStrength(firing):(this.noise()+1)/2<firing?(.6+.4*firing):0;
         let amplitude=catches*(.20+this.load*.80)*this.fuel*variation*volume*limiter*this.blipGain;
         if(cycle){
           const energy=cycle.fire(cylinder,this,catches*(this.cut?0:this.fuel)*limiter,variation);
@@ -1565,10 +1664,11 @@ export class EngineAcousticModel {
           }
           // A motored engine still moves air. This is a pumping pulse, with
           // no indicated work, injector event or ignition during a hard cut.
-          if(t.fuelCut===true)amplitude+=cycle.coast*(.21+.36*relative+(p.turbo?.22:0)*relative**2)*volume;
-          if(t.ignitionCut)amplitude+=.14*volume;
+          if(!t.petrol&&t.fuelCut===true)amplitude+=cycle.coast*(.21+.36*relative+(p.turbo?.22:0)*relative**2)*volume;
+          if(!t.petrol&&t.ignitionCut)amplitude+=.14*volume;
         }
         if(this.boat&&t.marine)amplitude*=1+uneven*(.28*this.boat.flutter+.10*this.boat.noise());
+        if(t.petrol)this.petrolStart.stroke(t.petrol,this.rpm,amplitude);
         this.lastPulseAmplitude=amplitude;
         if(this.airStart?.tail>0)this.airStart.compress(this.rpm,1-firing);
         if(p.marine){
@@ -1594,7 +1694,7 @@ export class EngineAcousticModel {
             this.afterEnergy[cylinder]=(.2+.4*this.releaseFuel)*volume*this.fuel;
           }
         }
-        if((!cycle||!this.cut)&&(!(p.plane||p.marine)||firing>0))this.injectorEnv+=this.fuel;
+        if((!cycle||!this.cut)&&(!(p.plane||p.marine||t.petrol)||firing>0))this.injectorEnv+=this.fuel;
         this.slow[cylinder]+=amplitude;this.fast[cylinder]+=amplitude;
         this.slot=(this.slot+1)%p.cylinders;this.events++;
       }
@@ -1922,6 +2022,7 @@ export class EngineAcousticModel {
       this.transitionL*=tail;this.transitionR*=tail;this.transitionI*=tail;this.transitionM*=tail;
       exhaust[i]+=this.transitionL;if(right)right[i]+=this.transitionR;
       intake[i]+=this.transitionI;mechanical[i]+=this.transitionM;
+      if(t.petrol)this.petrolStart.mix(this,outputs,i);
       this.lastL=exhaust[i];this.lastR=right?right[i]:exhaust[i];this.lastI=intake[i];this.lastM=mechanical[i];
       this.index=(this.index+1)%this.bufferSize;
     }

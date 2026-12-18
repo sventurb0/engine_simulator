@@ -1,3 +1,4 @@
+import { MAX_BOOST_PSI } from './turboBoost';
 import type { EnginePreset, SimConfig, RuntimeState, SolvePoint } from '../EngineSimulatorV2';
 import { clamp, smoothStep, engineLayouts, cylinderOrder } from './engineAudioPrimitives';
 import { KG_S_TO_LB_MIN, NM_PER_LBFT, PA_PER_PSI, WATTS_PER_HP, bmepPsiFromTorque } from './powertrainMath';
@@ -294,14 +295,17 @@ export function solveDiesel(c: SimConfig, rt: RuntimeState, atm: Ambient, dt:num
   const roadSpeed=rt.road?rt.road.speed*3.6:c.vehicleSpeedKph;
   const cooling=clamp(cooler*(1+.44*(c.icCoreSize-.76)),0,.90)*(1+(c.intercoolerType==='water_air'?0:.08)*smoothStep(roadSpeed,0,90));
   const sequential=c.turboArchitecture==='sequential';
-  const ramp=smoothStep(rpm-c.boostOnsetBias,idle*.87,peakRpm);
+  const bearingAdvance=c.turboBearing==='ball'?(peakRpm-idle)*.15:0;
+  const ramp=smoothStep(rpm-c.boostOnsetBias+bearingAdvance,idle*.87,peakRpm);
   const staged=sequential?.19*(1-smoothStep(n,.54,.77)):0;
   const onset=clamp(.17+.83*ramp+(.19*vane-.21*turbo+staged)*(1-ramp)*Math.min(1,ramp*4),.09,1);
   const headLimit=1.12+turbo*(.12+.12*top);
   const boostReference=d.boost||12;
   const driven=blower?c.scBoostCap*clamp((c.blowerType==='centrifugal'?n**1.8:.43+.57*n)*
     (c.superchargerDriveRatio/2.2)*(c.blowerType==='twinscrew'?1.09:1),0,1)*pedal:0;
-  const desired=turbocharged?boostReference*Math.min((c.dieselBoost??1)*(1+.22*c.boostTaperBias*top),headLimit)*onset*Math.min(1,ratio**.55):driven;
+  const boostDemand=Math.min(MAX_BOOST_PSI,boostReference*(c.dieselBoost??1));
+  const available=Math.min(boostDemand,boostDemand*(1+.22*c.boostTaperBias*top),boostReference*headLimit);
+  const desired=turbocharged?available*onset*Math.min(1,ratio**.55):driven;
   const spool=d.spool*(1+turbo*.37)*(1-.21*vane)*(c.turboBearing==='ball'?.78:1)*
     (1+.05*manifold)*(1+.24*(cooler-.68))*(1+.044*(c.chargePipeL!-3.4))*(1-staged);
   const ceiling=(curve+dragNm+pumpNm+fanNm)*mgPerNm;
@@ -351,7 +355,7 @@ export function solveDiesel(c: SimConfig, rt: RuntimeState, atm: Ambient, dt:num
     // Net brake torque can vanish while all three remain significant.
     diesel:{mg,load,brakeNm,airCharge:airMg/(dispL/count*1120),
       dose:mg/ceiling,cranking,catchFraction,pilot,delayMs,delayDeg,advance,rise,duration:7+23*mg/(ceiling*nozzle),held:!!rt.held},
-    road:rt.road,thermal:rt.heat,rpm,dispL,eventHz,ambientKpa,mapKpa,boostPsi:boost,headPsi:boost,pr,
+    road:rt.road,thermal:rt.heat,rpm,dispL,eventHz,ambientKpa,mapKpa,boostPsi:boost,boostLimit:turbocharged&&boostDemand>boostReference*headLimit?"Turbo capacity":undefined,headPsi:boost,pr,
     cold,fuelCut:cut,ignitionCut:false,limiterActive:governor<.97&&pedal>.1,
     indicatedHp:indicatedNm*omega/WATTS_PER_HP,brakeHp:torque*omega/WATTS_PER_HP,torqueLbFt,
     fuelFlowKgHr:fuelKgS*3600,brakeThermalEfficiency:fuelKgS?Math.max(0,torque*omega/(fuelKgS*42.7e6)):0,

@@ -4,7 +4,7 @@ import type { AssemblyPlan, PartId } from './engineAssembly';
 import type { AssemblyView } from './engineAssemblyScene';
 import type { VisualState } from './enginePresentation';
 
-const controlPsi = { small: 6, medium: 10, large: 14 };
+import { boostRequest } from './turboBoost';
 const unit = (x: number) => Math.min(1, Math.max(0, x));
 function approach(value: number, target: number, dt: number, tau: number) {
   return value + (target - value) * -Math.expm1(-dt / tau);
@@ -41,7 +41,7 @@ export class BoostMotion {
     const { config: c, throttle, boostPsi } = state;
     const active = state.running && state.firing;
     const load = active ? unit(state.rpm / c.redline) * unit(throttle) : 0;
-    const limit = c.wastegateBasePsi + c.boostControl * controlPsi[c.turboFamily];
+    const limit = boostRequest(c);
     const pressure = active ? Math.max(0, boostPsi) : 0;
     // Hold a short pressure history so a throttle step can open the valve
     // even when the steady-state boost sample has already fallen to zero.

@@ -67,7 +67,7 @@ with http.server.ThreadingHTTPServer(('127.0.0.1', 0), handler) as server, sync_
     click('Dyno')
     click(re.compile('^Choose engine'))
     page.get_by_label('Find an engine').fill('B234R')
-    click(re.compile('^B234R'))
+    click(re.compile(r'^B234R\s*Petrol'))
     expect(page.locator('.chooser')).to_contain_text('B234R')
     click('Drive')
     expect(page.get_by_role('slider', name=re.compile('Throttle'))).to_have_count(1)

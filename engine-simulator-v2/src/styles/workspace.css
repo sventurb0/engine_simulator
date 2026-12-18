@@ -422,3 +422,78 @@
 .diesel-list button[aria-pressed=true] {box-shadow:inset 3px 0 var(--accent);background:#224256}
 .diesel-list button:hover {background:#27516a}
 @media(max-width:560px){.diesel-list button{align-items:start;flex-direction:column;gap:4px}}
+
+/* Transmission uses the same controls and numeric colours as Drive. */
+.lab.tuning .drawer .modes {overflow-x:auto;scrollbar-width:thin}
+.tx {display:grid;gap:13px;min-width:0;grid-template-columns:minmax(0,1fr);font-size:14px}
+.tx-title,.tx-action,.drive-box {display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.tx-title small,.tx-range output,.tx a,.drive-box button:first-child {color:var(--accent)}
+.tx select,.tx-mode button,.tx-action button,.drive-box button {background:var(--control);border:1px solid var(--line);border-radius:7px;color:inherit;padding:8px 11px;min-height:36px;font-weight:600}
+.tx select {width:100%;min-height:42px}
+.tx-action button:last-child,.tx-mode button[aria-pressed=true],.drive-box .tx-mode button[aria-pressed=true] {color:#062622;background:var(--accent)}
+.tx-mode {display:flex;gap:3px;font-size:13px}
+.tx-data {padding:12px 14px;border:1px solid var(--line);border-radius:10px}
+.tx-data svg {display:block;width:100%;max-height:128px;margin:12px auto 5px;color:var(--muted)}
+.tx-data table {width:100%;font-size:13px;text-align:right;border-collapse:collapse}
+.tx-data :is(th,td) {padding:5px 0;border-bottom:1px solid var(--line);text-align:right}
+.tx-data :is(th,td):first-child {text-align:left}
+.tx-data th,.tx p,.tx-title span {font-size:12px;color:var(--muted)}
+.tx-data td:nth-child(4) {color:var(--accent);font-weight:700}
+.tx p {margin-top:7px;line-height:1.5}
+.tx-range {display:grid;grid-template-columns:1fr auto}
+.tx-range input {grid-column:1/-1;width:100%;margin-top:5px}
+.drive-box {margin-top:10px;font-size:13px}
+.drive-box button:hover,.tx button:hover {border-color:var(--accent)}
+.cockpit .shifter {margin:10px 0 14px}
+@media(max-width:670px){
+ .lab.tuning .drawer:has(.tx) {order:0}
+}
+@media(max-width:500px){
+ .lab.tuning .drawer .modes {display:grid;grid-template-columns:repeat(3,1fr);gap:0 6px}
+ .lab.tuning .drawer .modes button {height:auto;min-height:35px}
+ .cockpit .shifter button {padding:3px 0;font-size:13px;min-width:0}
+ .cockpit .shifter button:first-child {font-size:10px}
+ .tx-data {padding:10px}
+ .tx-data table {font-size:12px}
+}
+
+.lab .boost-comparison {
+  padding:12px 14px; background:var(--bg); border:1px solid var(--line);
+  border-radius:12px; font-size:12px; color:var(--muted)
+}
+.lab .boost-comparison>div {display:flex; justify-content:space-between; flex-wrap:wrap; gap:4px; font-size:14px; color:white}
+.lab .boost-comparison strong,.lab .boost-comparison tr[data-active=true] {color:var(--accent)}
+.lab .boost-comparison table {font:inherit; width:100%; margin:8px 0 4px; text-align:right}
+.lab .boost-comparison th,.lab .boost-comparison td {padding:4px 0; text-align:right; border-top:1px solid var(--line)}
+.lab .boost-comparison th:first-child {text-align:left}
+.lab .boost-comparison tbody {font-size:13px; color:white}
+.lab .boost-comparison p {margin:3px 0 0}
+
+.lab .layout-picker {border:0; padding:0; margin:0}
+.lab .layout-picker legend {width:100%; margin-bottom:6px}
+.lab .layout-picker strong {float:right; color:var(--accent); font-size:13px}
+.lab .layout-picker>div,.lab .engine-types {display:flex; align-items:center; gap:4px; margin:4px 0}
+.lab .layout-picker>div>span {width:46px; color:var(--muted); font-size:12px}
+.lab .layout-picker button,.lab .engine-types button {border-radius:7px; height:36px; background:var(--control); border:1px solid var(--line); font-size:13px; font-weight:600; flex:1}
+.lab .layout-picker button {max-width:calc((100% - 70px)/6)}
+.lab .layout-picker>div:last-child button {max-width:90px}
+.lab .layout-picker button:hover,.lab .engine-types button:hover {border-color:var(--accent)}
+.lab .layout-picker button[aria-pressed=true],.lab .engine-types button[aria-pressed=true] {background:var(--accent);color:var(--bg)}
+.lab .engine-title {display:flex; justify-content:space-between; gap:8px; font-weight:600}
+.lab .engine-title small {color:var(--accent); font-weight:500; font-size:12px}
+
+.lab .boost-settings fieldset {border:0; padding:0; margin:0}
+.lab .boost-settings .engine-types button {min-height:44px; height:auto; padding:5px 3px; line-height:1.25}
+.lab .boost-settings .engine-types {margin:6px 0; align-items:stretch}
+.lab .turbo-parts {display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,162px),1fr)); gap:12px}
+.lab .turbo-parts>:only-child,.lab .turbo-parts>:last-child:nth-child(odd) {grid-column:1/-1}
+.tx details table {width:100%;font-size:12px;text-align:right}
+.tx details :is(th,td) {padding:5px 2px;border-bottom:1px solid var(--line);text-align:right}
+.tx details :is(th,td):first-child {text-align:left}
+.tx details td button {text-align:left;padding:5px 0;color:#b3d8ff}
+.tx details td button[aria-pressed=true] {color:var(--accent);font-weight:700}
+.lab .boost-comparison select {width:100%;color:white;font-size:13px}
+.lab .injector-fit>div.grid {display:grid;gap:8px}
+.lab .injector-fit>div.grid>div:first-child {display:flex;justify-content:space-between;gap:5px;flex-wrap:wrap}
+.lab .engine-categories {flex-wrap:wrap}
+.lab .engine-categories button {min-width:55px}

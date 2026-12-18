@@ -84,7 +84,7 @@ for(const [index,{name,config}] of configs.entries()){
  const {model,data}=render(config,48000,.45,{rpm:Math.min(4000,config.redline-300)});const sig=stats(data[0]);assert.ok(sig.rms>.001&&sig.peak<2,name+' output');
  const before=model.events,expected=Math.min(4000,config.redline-300)/120*p.cylinders;
  model.render(Array.from({length:4},()=>new Float32Array(48000)));assert.ok(Math.abs(model.events-before-expected)<=2,name+' cadence');
- if(index%40===39)console.log(`${index+1}/240 component models: finite audio, physical cadence, default selection, name independence`);
+ if(index%40===39||index===configs.length-1)console.log(`${index+1}/${configs.length} component models: finite audio, physical cadence, default selection, name independence`);
 }
 for(const layout of ['i3','i4','i5','i6','v4','v6','flat4','flat6','v8','v10','v12'])for(const sr of [44100,48000,96000]){
  const c={...app.defaultConfig,engineLayout:layout,induction:'na'};

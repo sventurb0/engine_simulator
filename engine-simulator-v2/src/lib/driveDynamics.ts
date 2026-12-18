@@ -1,3 +1,4 @@
+import {turboParts} from './turboBoost';
 import type {SimConfig} from '../EngineSimulatorV2';
 import {clamp} from './engineAudioPrimitives';
 
@@ -29,7 +30,7 @@ export type Rotor = {
 // pressure ratio. Family diameters, work coefficient and inertia are estimates.
 export function rotorStep(c:SimConfig,old:Rotor|undefined,target:number,ambientPsi:number,
   inletK:number,throttle:number,disp:number,rpm:number,exhaustC:number,lit:boolean,dt:number):Rotor {
-  const diameter={small:.052,medium:.062,large:.076}[c.turboFamily];
+  const diameter=c.turboPart?turboParts[c.turboPart].diameter:{small:.052,medium:.062,large:.076}[c.turboFamily];
   const inertia=.000012*(diameter/.062)**5;
   const flow=old?.massFlow??disp*.001*rpm/120*1.1/(c.turboCount??1);
   const eff=clamp(old?.efficiency??.7,.40,.9);
@@ -43,14 +44,14 @@ export function rotorStep(c:SimConfig,old:Rotor|undefined,target:number,ambientP
   const load=clamp((old?.headPsi??target)/Math.max(1,target),0,1.5);
   const gate=relax(old?.gate??0,lit?clamp((load-.72)*1.65,0,1):0,dt,.06);
   const gasPower=lit?flow*1100*(exhaustC+273.15)*.21*(.18+.82*throttle):0;
-  const friction=kinetic*(c.turboBearing==='ball'?.94:1.21);
+  const friction=kinetic*(c.turboBearing==='ball'?.8:1.55);
   // An equilibrium controller preserves the calibrated loaded boost envelope.
   // Exhaust enthalpy limits additional energy available to accelerate the shaft.
   const compressorW=flow*work(Math.min(target,old?.headPsi??target));
   const drag=friction+compressorW;
-  const reserve=gasPower*(1-.65*gate)*(c.turbineAR==='small'?1.08:c.turbineAR==='large'?.91:1);
-  const response=(c.turboBearing==='ball'?.096:.12)*(diameter/.062)**2;
-  const added=error>0?Math.min(reserve,error/response):-Math.min(drag,(-error)/.29);
+  const reserve=Math.max(0,gasPower*(1-.65*gate)*(c.turbineAR==='small'?1.08:c.turbineAR==='large'?.91:1)-friction);
+  const response=(c.turboBearing==='ball'?.078:.145)*(diameter/.062)**2;
+  const added=error>0?Math.min(reserve,error/response):-Math.min(drag,(-error)/(c.turboBearing==='ball'?.38:.26));
   const turbineW=lit?Math.max(0,drag+added):0;
   const next=clamp(kinetic+(turbineW-drag)*dt,0,energy(220000));
   const shaft=Math.sqrt(2*next/inertia)*30/Math.PI;

@@ -8,9 +8,9 @@ const contents=fs.readFileSync(root+'/src/EngineSimulatorV2.tsx','utf8')+'\nexpo
 await build({stdin:{contents,resolveDir:root+'/src',loader:'tsx'},tsconfig:root+'/tsconfig.app.json',bundle:true,platform:'node',format:'esm',outfile:bundlePath});
 const {presets,legacyPresets,defaultConfig,sanitizeConfig,buildDynoSweep}=await import(bundlePath);
 const factory=presets.filter(p=>p.group==='factory');
-assert.equal(factory.length,240);assert.equal(new Set(factory.map(p=>p.manufacturer)).size,24);
-assert.equal(new Set(factory.map(p=>p.name)).size,240);
-for(const manufacturer of new Set(factory.map(p=>p.manufacturer)))assert.equal(factory.filter(p=>p.manufacturer===manufacturer).length,10);
+assert.equal(factory.length,241);assert.equal(new Set(factory.map(p=>p.manufacturer)).size,24);
+assert.equal(new Set(factory.map(p=>p.name)).size,241);
+for(const manufacturer of new Set(factory.map(p=>p.manufacturer)))assert.equal(factory.filter(p=>p.manufacturer===manufacturer).length,manufacturer==="Volkswagen"?11:10);
 for(const p of legacyPresets.filter(p=>p.group==='factory'))assert.deepEqual(factory.find(n=>n.name===p.name).config,p.config);
 let rows=0;
 for(const p of factory){
@@ -22,6 +22,6 @@ for(const p of factory){
   const l=Math.PI/4*cfg.bore**2*cfg.stroke*n/1e6;assert.ok(Math.abs(l-p.nominalLitres)<1e-8,p.name+' capacity');
  }
 }
-console.log(`PASS: 240 unique examples; 24 manufacturers x 10; original factory configs preserved; ${rows} dyno rows finite; nominal capacities preserved.`);
+console.log(`PASS: 241 unique examples across 24 manufacturers; original factory configs preserved; ${rows} dyno rows finite; nominal capacities preserved.`);
 
 fs.unlinkSync(bundlePath);

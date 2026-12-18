@@ -7,7 +7,7 @@ const root=new URL('../',import.meta.url).pathname,out=root+'node_modules/.cache
 fs.mkdirSync(root+'node_modules/.cache',{recursive:true});
 await build({stdin:{contents:fs.readFileSync(root+'src/EngineSimulatorV2.tsx','utf8')+'\nexport {solvePoint,planePresets,configForPreset,solveDynoPoint,buildDynoSweep,sanitizeConfig,resolveIdleRpm,stepRuntime,presets};',resolveDir:root+'src',loader:'tsx'},tsconfig:root+'tsconfig.app.json',bundle:true,platform:'node',format:'esm',outfile:out});
 const m=await import(out);
-assert.equal(m.planePresets.length,31);assert.equal(m.presets.filter(p=>p.group==='factory').length,240);
+assert.equal(m.planePresets.length,31);assert.equal(m.presets.filter(p=>p.group==='factory').length,241);
 assert.equal(new Set(m.planePresets.map(p=>p.name)).size,31);
 assert.deepEqual([...new Set(m.planePresets.map(p=>p.category))].sort(),['Flat','Inline','Radial','Rotary','V','W']);
 const rms=a=>Math.sqrt(a.reduce((sum,x)=>{assert.ok(Number.isFinite(x));assert.ok(Math.abs(x)<4);return sum+x*x;},0)/a.length);

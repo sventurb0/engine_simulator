@@ -6,6 +6,7 @@ import { acousticRoomBuffer } from "./engineAcousticRoom";
 
 import { carVoice, releaseOnLift, turboVoice, blowerVoice, releaseVoice, recoverFireTime } from "./engineAudioDynamics";
 
+import { boostRequest } from "./turboBoost";
 import { dieselProfile } from "./diesel";
 import { exhaustResponse } from "./carExhaust";
 import { rotary, rotaryAcoustics } from "./wankel";
@@ -731,7 +732,7 @@ export function useEngineAudio(config, point, enabled, throttle) {
         const s = stateRef.current;
         const localConfig = s.config;
         const targetPoint = s.point;
-        const starting = targetPoint.aircraft??targetPoint.marine;
+        const starting = targetPoint.aircraft??targetPoint.marine??targetPoint.petrol;
         const localThrottle = s.throttle;
         const previousAudioPoint = audioSmoothRef.current || targetPoint;
         const rpmDelta = targetPoint.rpm - (previousAudioPoint.rpm || targetPoint.rpm);
@@ -813,7 +814,7 @@ export function useEngineAudio(config, point, enabled, throttle) {
           const combustion = localConfig.applicationType === 'car' ? carVoice(targetPoint) : {load:engineLoad};
           localNodes.acousticNode.port.postMessage({
             active:Boolean(useAcoustics), components, rpm:targetPoint.rpm, firing:starting?.firing,
-            marine:targetPoint.marine, aircraftState:targetPoint.aircraft?.state, starterType:starting?.starterType,
+            petrol:targetPoint.petrol, marine:targetPoint.marine, aircraftState:targetPoint.aircraft?.state, starterType:starting?.starterType,
             starter:starting?.starter, starterSpeed:starting?.starterSpeed, starterEngaged:starting?.starterEngaged,
             diesel:targetPoint.diesel, porting:localConfig.porting, texture:localConfig.soundTexture,
             throttle:localThrottle, turboLevel:localConfig.turboLoudness, intakeLevel:localConfig.intakeLoudness, intakeRush:localConfig.intakeRush, ...combustion, shaftRpm:targetPoint.diesel ? targetPoint.shaftSignal*acousticProfile.turboRpm : combustion.shaftRpm, referenceSweep:localConfig.referenceSweep, rotaryBlip:localConfig.rotaryBlip,
@@ -868,7 +869,7 @@ export function useEngineAudio(config, point, enabled, throttle) {
         const exhaustGainScale = mic.exhaust * (1.15 + localConfig.engineLoudness * 0.75);
         const intakeGainScale = mic.intake * (0.72 + localConfig.engineLoudness * 0.18);
         const blockGainScale = mic.block * (0.82 + localConfig.engineLoudness * 0.24);
-        const boostNorm = clamp(localPoint.boostPsi / Math.max(1, localConfig.targetBoostPsi || localConfig.wastegateBasePsi + localConfig.boostControl * 14), 0, 1.2);
+        const boostNorm = clamp(localPoint.boostPsi / Math.max(1, boostRequest(localConfig)), 0, 1.2);
         const profileTopTick = profile.topTick || 0;
         const profileSharpness = profile.mechanicalSharpness || (localConfig.valvetrainLayout === "dohc" ? 2.8 : localConfig.valvetrainLayout === "ohv" ? 1.5 : 1.9);
 

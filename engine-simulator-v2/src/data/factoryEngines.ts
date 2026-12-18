@@ -213,7 +213,8 @@ AGU 1.8T|i4|1.781|turbo|6800
 AXX 2.0 TFSI|i4|1.984|turbo|6800
 CCZB 2.0 TSI|i4|1.984|turbo|6800
 CHHA 2.0 TSI|i4|1.984|turbo|6800
-CJXC Golf R|i4|1.984|turbo|6800`,
+CJXC Golf R|i4|1.984|turbo|6800
+Golf R32 3.2 VR6|v6|3.189|na|6500`,
   'Renault': `C1J 1.4 GT Turbo|i4|1.397|turbo|6500
 F7P 1.8 16V|i4|1.764|na|7200
 F7R Clio Williams|i4|1.998|na|6500
@@ -279,7 +280,7 @@ export function expandFactoryPresets(legacy: EnginePreset[]): EnginePreset[] {
     for (const line of text.split('\n')) {
       const [name, layout, capacity, aspiration, ceiling] = line.split('|');
       const prior = existing.get(name);
-      const litres = Number(capacity), redline = Number(ceiling);
+      const litres = name==="4G64 2.4"?Math.PI*86.5**2*100/1e6:Number(capacity), redline = Number(ceiling);
       // Square cylinder geometry preserves nominal capacity; it is not an OEM measurement.
       const dimension = Math.cbrt(litres * 1e6 * 4 / (Math.PI * cylinderCounts[layout]));
       const oldPushrod = ['Buick','Chevrolet','Dodge'].includes(manufacturer) || /Windsor|Flathead/.test(name);
@@ -299,6 +300,7 @@ export function expandFactoryPresets(legacy: EnginePreset[]): EnginePreset[] {
         boostControl:0.25,wastegateBasePsi:8,intercoolerType:aspiration==='na'?'none':'small_fmic',
         blowerType:'roots',scBoostCap:8,
       };
+      if(name==='4G64 2.4')Object.assign(illustrative,{bore:86.5,stroke:100});
       // Approximate bank coupling for newer pushrod installations. All other
       // pushrod configurations default to the original separated exhaust sound.
       if(layout==='v8' && /^(HEMI [56]|Hellcat |LS[129] |LT[14] )/.test(name)) illustrative.bankBalance=.56;
@@ -316,6 +318,9 @@ export function expandFactoryPresets(legacy: EnginePreset[]): EnginePreset[] {
       if (/Clio 172/.test(name)) illustrative.camAggression=0.52;
       if (/Clio 182/.test(name)) illustrative.camAggression=0.58;
       if (/Clio 197/.test(name)) illustrative.camAggression=0.64;
+      // Split demand across parallel units before estimating compressor limits.
+      if (aspiration==='turbo' && (manufacturer==='McLaren' ||
+        /DETT|biturbo|BUH RS6|488 GTB|DB11|997 Turbo|690T|6G72 Twin Turbo/.test(name))) illustrative.turboCount=2;
       factory.push({name,manufacturer,group:'factory',nominalLitres:litres,
         setupKind:prior?'existing':'illustrative',config:prior?.config??illustrative});
       existing.delete(name);
